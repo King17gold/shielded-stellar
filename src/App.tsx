@@ -251,9 +251,11 @@ export default function App() {
                     <Icon name={n.icon} size={20} />{n.label}
                   </button>
                 ))}
+                <button className="side-item" onClick={() => setSheet("discover")}>
+                  <Icon name="globe" size={20} />dApp Browser
+                </button>
               </nav>
               <div className="side-label">Shortcuts</div>
-              <button className="side-link" onClick={() => setSheet("discover")}><Icon name="globe" size={18} />Browse</button>
               <a className="side-link" href={EXPLORER_ACCOUNT(session.publicKey)} target="_blank" rel="noreferrer"><Icon name="search" size={18} />Explorer</a>
               <a className="side-link" href="https://friendbot.stellar.org" target="_blank" rel="noreferrer"><Icon name="receive" size={18} />Friendbot</a>
               <div className="side-spacer" />
@@ -277,7 +279,7 @@ export default function App() {
             <div className="scroll app-scroll">
               <div className="app-top">
                 <button className="desk-search" onClick={() => setSheet("discover")}>
-                  <Icon name="search" size={17} />Browse Stellar
+                  <Icon name="globe" size={17} />dApp Browser
                 </button>
                 <button className="avatar" onClick={() => setSheet("profile")} aria-label="Profile and settings">
                   {session.kind === "demo" ? "D" : "F"}
@@ -508,7 +510,7 @@ function Home(props: {
           <button className="action hot" onClick={() => props.go("getpaid")}><span className="circ"><Icon name="qr" /></span>Get Paid</button>
         </div>
         <div className="quick-row">
-          <button className="quick-chip" onClick={() => props.openSheet("discover")}>Browse</button>
+          <button className="quick-chip" onClick={() => props.openSheet("discover")}>dApp Browser</button>
           <a className="quick-chip" style={{ textDecoration: "none", color: "inherit" }}
             href={EXPLORER_ACCOUNT(props.session.publicKey)} target="_blank" rel="noreferrer">Explorer</a>
           <a className="quick-chip" style={{ textDecoration: "none", color: "inherit" }}
@@ -663,15 +665,26 @@ function ReceiveSheet({ session, close, showToast }: {
 }
 
 type DappTarget = { name: string; url: string; embed: boolean };
+function isSelfUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.origin === window.location.origin || u.hostname === "shielded-stellar.vercel.app";
+  } catch { return false; }
+}
 function DiscoverSheet({ close }: { close: () => void }) {
   const [target, setTarget] = useState<DappTarget | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [urlText, setUrlText] = useState("");
   const [urlError, setUrlError] = useState("");
-  const [recents, setRecents] = useState<DappTarget[]>(() => load(LS_RECENT_DAPPS, []));
+  const [recents, setRecents] = useState<DappTarget[]>(() =>
+    load<DappTarget[]>(LS_RECENT_DAPPS, []).filter((r) => !isSelfUrl(r.url)));
+  const [selfHit, setSelfHit] = useState(false);
+  const [frameLoading, setFrameLoading] = useState(false);
 
   function open(t: DappTarget) {
-    setTarget(t); setReloadKey(0);
+    if (isSelfUrl(t.url)) { setSelfHit(true); setTarget(null); return; }
+    setSelfHit(false);
+    setTarget(t); setReloadKey(0); setFrameLoading(true);
     const next = [t, ...recents.filter((r) => r.url !== t.url)].slice(0, 6);
     setRecents(next); save(LS_RECENT_DAPPS, next);
   }
@@ -692,15 +705,20 @@ function DiscoverSheet({ close }: { close: () => void }) {
       <div className="dapp-bar">
         <button className="x-btn" onClick={() => setTarget(null)} aria-label="Back to Browse"><Icon name="back" size={17} /></button>
         <div className="dapp-title"><b>{target.name}</b><span>{domain}</span></div>
-        <button className="x-btn" onClick={() => setReloadKey((k) => k + 1)} aria-label="Reload"><Icon name="refresh" size={16} /></button>
+        <button className="x-btn" onClick={() => { setFrameLoading(true); setReloadKey((k) => k + 1); }} aria-label="Reload"><Icon name="refresh" size={16} /></button>
         <a className="x-btn" href={target.url} target="_blank" rel="noreferrer" aria-label="Open external"><Icon name="arrow" size={16} /></a>
         <button className="x-btn" onClick={close} aria-label="Close browser"><Icon name="x" size={17} /></button>
       </div>
       <p className="dapp-warn"><Icon name="shield" size={14} />External site · check domain before connecting wallet. No wallet is injected here.</p>
       {target.embed ? <>
-        <iframe key={reloadKey} className="dapp-frame" src={target.url} title={target.name}
-          sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
-          referrerPolicy="no-referrer" loading="lazy" />
+        <div className="dapp-frame-wrap">
+          {frameLoading && (
+            <div className="dapp-loading" role="status"><span className="spinner" />Loading…</div>
+          )}
+          <iframe key={reloadKey} className="dapp-frame" src={target.url} title={target.name}
+            sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+            referrerPolicy="no-referrer" onLoad={() => setFrameLoading(false)} />
+        </div>
         <p className="dapp-blank">Blank page? This site may block in-app view.{" "}
           <a href={target.url} target="_blank" rel="noreferrer">Open external</a></p>
       </> : (
@@ -717,6 +735,13 @@ function DiscoverSheet({ close }: { close: () => void }) {
 
   return (
     <Sheet title="dApp Browser" sub="Explore Stellar inside Shielded." close={close}>
+      {selfHit && (
+        <div className="dapp-self" role="status">
+          <b>You're already in Shielded</b>
+          <span>Pick a project below, or paste another link.</span>
+          <button className="quick-chip" onClick={() => setSelfHit(false)}>Got it</button>
+        </div>
+      )}
       <div className="dapp-urlbar">
         <input className="input" value={urlText} onChange={(e) => setUrlText(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") openCustom(); }}
