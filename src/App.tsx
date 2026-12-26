@@ -32,6 +32,7 @@ const PROVEN_TX = "d38be98cc42b5be8177fdd73cbac845e3bbeb57bdc775e654c655c7b60b75
 const LS_SESSION = "shielded-stellar-session";
 const LS_POOLS = "shielded-stellar-pools";
 const LS_INVOICES = "shielded-stellar-invoices";
+const LS_RECENT_DAPPS = "shielded-stellar-recent-dapps";
 
 const NAV: { id: Page; label: string; icon: IconName }[] = [
   { id: "home", label: "Home", icon: "home" },
@@ -41,25 +42,30 @@ const NAV: { id: Page; label: string; icon: IconName }[] = [
   { id: "shield", label: "Shield", icon: "shield" },
 ];
 
-const BROWSE: { group: string; name: string; sub: string; url: string }[] = [
-  { group: "Start", name: "Stellar", sub: "stellar.org", url: "https://stellar.org" },
-  { group: "Start", name: "Varial wallet", sub: "varialwallet.com", url: "https://varialwallet.com" },
-  { group: "Start", name: "Testnet explorer", sub: "stellar.expert", url: "https://stellar.expert/explorer/testnet" },
-  { group: "Start", name: "Friendbot", sub: "Free test XLM", url: "https://friendbot.stellar.org" },
-  { group: "Earn / DeFi", name: "Blend", sub: "Lending pools", url: "https://blend.capital" },
-  { group: "Earn / DeFi", name: "Curve", sub: "Stablecoin pools", url: "https://curve.finance" },
-  { group: "Earn / DeFi", name: "Sushi", sub: "Swap", url: "https://www.sushi.com" },
-  { group: "Bridges", name: "Axelar", sub: "Cross-chain", url: "https://axelar.network" },
-  { group: "Bridges", name: "Circle CCTP", sub: "Native USDC bridge", url: "https://www.circle.com/cross-chain-transfer-protocol" },
-  { group: "Bridges", name: "LayerZero", sub: "Cross-chain messages", url: "https://layerzero.network" },
-  { group: "Data / oracles", name: "Reflector", sub: "Stellar price oracle", url: "https://reflector.network" },
-  { group: "Data / oracles", name: "Pyth", sub: "Price feeds", url: "https://pyth.network" },
-  { group: "Data / oracles", name: "Chainlink", sub: "Price feeds", url: "https://chain.link" },
-  { group: "Data / oracles", name: "RedStone", sub: "Price feeds", url: "https://redstone.finance" },
-  { group: "Build", name: "Developer docs", sub: "developers.stellar.org", url: "https://developers.stellar.org" },
-  { group: "Build", name: "Soroban docs", sub: "Smart contracts", url: "https://developers.stellar.org/docs/build/smart-contracts" },
-  { group: "Build", name: "OpenZeppelin contracts", sub: "Stellar contracts", url: "https://github.com/OpenZeppelin/stellar-contracts" },
-  { group: "Privacy", name: "Stellar Private Payments", sub: "Privacy pool preview", url: "https://github.com/NethermindEth/stellar-private-payments" },
+/* embed = checked via curl headers: no X-Frame-Options / frame-ancestors
+   blocking this origin. Blocked sites get an honest fallback, never a
+   blank iframe. */
+const BROWSE: { group: string; name: string; sub: string; url: string; embed: boolean }[] = [
+  { group: "Testnet", name: "Stellar Lab", sub: "Build and sign testnet txs", url: "https://lab.stellar.org", embed: true },
+  { group: "Testnet", name: "Testnet explorer", sub: "stellar.expert", url: "https://stellar.expert/explorer/testnet", embed: true },
+  { group: "Testnet", name: "Blend testnet", sub: "Lending on testnet", url: "https://testnet.blend.capital", embed: true },
+  { group: "Testnet", name: "Horizon testnet", sub: "Network API", url: "https://horizon-testnet.stellar.org", embed: true },
+  { group: "Start", name: "Stellar", sub: "stellar.org", url: "https://stellar.org", embed: false },
+  { group: "Start", name: "Varial wallet", sub: "varialwallet.com", url: "https://varialwallet.com", embed: true },
+  { group: "Earn / DeFi", name: "Blend", sub: "Lending pools", url: "https://blend.capital", embed: true },
+  { group: "Earn / DeFi", name: "Curve", sub: "Stablecoin pools", url: "https://curve.finance", embed: true },
+  { group: "Earn / DeFi", name: "Sushi", sub: "Swap", url: "https://www.sushi.com", embed: true },
+  { group: "Bridges", name: "Axelar", sub: "Cross-chain", url: "https://axelar.network", embed: false },
+  { group: "Bridges", name: "Circle CCTP", sub: "Native USDC bridge", url: "https://www.circle.com/cross-chain-transfer-protocol", embed: false },
+  { group: "Bridges", name: "LayerZero", sub: "Cross-chain messages", url: "https://layerzero.network", embed: true },
+  { group: "Data / oracles", name: "Reflector", sub: "Stellar price oracle", url: "https://reflector.network", embed: true },
+  { group: "Data / oracles", name: "Pyth", sub: "Price feeds", url: "https://pyth.network", embed: true },
+  { group: "Data / oracles", name: "Chainlink", sub: "Price feeds", url: "https://chain.link", embed: false },
+  { group: "Data / oracles", name: "RedStone", sub: "Price feeds", url: "https://redstone.finance", embed: true },
+  { group: "Build", name: "Developer docs", sub: "developers.stellar.org", url: "https://developers.stellar.org", embed: true },
+  { group: "Build", name: "Soroban", sub: "Smart contracts", url: "https://soroban.stellar.org", embed: true },
+  { group: "Build", name: "OpenZeppelin contracts", sub: "Stellar contracts", url: "https://github.com/OpenZeppelin/stellar-contracts", embed: false },
+  { group: "Privacy", name: "Stellar Private Payments", sub: "Privacy pool preview", url: "https://github.com/NethermindEth/stellar-private-payments", embed: false },
 ];
 
 function load<T>(key: string, fallback: T): T {
@@ -656,19 +662,87 @@ function ReceiveSheet({ session, close, showToast }: {
   );
 }
 
+type DappTarget = { name: string; url: string; embed: boolean };
 function DiscoverSheet({ close }: { close: () => void }) {
+  const [target, setTarget] = useState<DappTarget | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [urlText, setUrlText] = useState("");
+  const [urlError, setUrlError] = useState("");
+  const [recents, setRecents] = useState<DappTarget[]>(() => load(LS_RECENT_DAPPS, []));
+
+  function open(t: DappTarget) {
+    setTarget(t); setReloadKey(0);
+    const next = [t, ...recents.filter((r) => r.url !== t.url)].slice(0, 6);
+    setRecents(next); save(LS_RECENT_DAPPS, next);
+  }
+  function openCustom() {
+    const raw = urlText.trim();
+    if (!raw) return;
+    let u: URL;
+    try { u = new URL(raw.includes("://") ? raw : `https://${raw}`); }
+    catch { setUrlError("Not a valid URL."); return; }
+    if (u.protocol !== "https:") { setUrlError("HTTPS links only."); return; }
+    setUrlError("");
+    open({ name: u.hostname, url: u.toString(), embed: true });
+  }
+  const domain = target ? (() => { try { return new URL(target.url).hostname; } catch { return target.url; } })() : "";
+
+  if (target) return (
+    <div className="dapp-view" role="dialog" aria-modal="true" aria-label={`dApp browser: ${target.name}`}>
+      <div className="dapp-bar">
+        <button className="x-btn" onClick={() => setTarget(null)} aria-label="Back to Browse"><Icon name="back" size={17} /></button>
+        <div className="dapp-title"><b>{target.name}</b><span>{domain}</span></div>
+        <button className="x-btn" onClick={() => setReloadKey((k) => k + 1)} aria-label="Reload"><Icon name="refresh" size={16} /></button>
+        <a className="x-btn" href={target.url} target="_blank" rel="noreferrer" aria-label="Open external"><Icon name="arrow" size={16} /></a>
+        <button className="x-btn" onClick={close} aria-label="Close browser"><Icon name="x" size={17} /></button>
+      </div>
+      <p className="dapp-warn"><Icon name="shield" size={14} />External site · check domain before connecting wallet. No wallet is injected here.</p>
+      {target.embed ? <>
+        <iframe key={reloadKey} className="dapp-frame" src={target.url} title={target.name}
+          sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+          referrerPolicy="no-referrer" loading="lazy" />
+        <p className="dapp-blank">Blank page? This site may block in-app view.{" "}
+          <a href={target.url} target="_blank" rel="noreferrer">Open external</a></p>
+      </> : (
+        <div className="dapp-blocked">
+          <div className="success-ic"><Icon name="globe" size={30} /></div>
+          <h3>This site blocks in-app view</h3>
+          <p>{domain} does not allow embedding.</p>
+          <a className="cta-full" href={target.url} target="_blank" rel="noreferrer">Open external</a>
+          <button className="cta-soft" onClick={() => setTarget(null)}>Back to Browse</button>
+        </div>
+      )}
+    </div>
+  );
+
   return (
-    <Sheet title="Browse Stellar" sub="Real links. Opens in a new tab." close={close}>
+    <Sheet title="dApp Browser" sub="Explore Stellar inside Shielded." close={close}>
+      <div className="dapp-urlbar">
+        <input className="input" value={urlText} onChange={(e) => setUrlText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") openCustom(); }}
+          placeholder="Paste an https link…" inputMode="url" autoCapitalize="off" />
+        <button className="btn-grad dapp-go" onClick={openCustom}>Open</button>
+      </div>
+      {urlError && <small className="field-error">{urlError}</small>}
+      <p className="note-line"><Icon name="shield" />External site · check domain before connecting wallet.</p>
+      {recents.length > 0 && <>
+        <div className="list-head" style={{ margin: "16px 4px 6px" }}><h2>Recent</h2></div>
+        <div className="dapp-recents">
+          {recents.map((r) => (
+            <button className="quick-chip" key={r.url} onClick={() => open(r)}>{r.name}</button>
+          ))}
+        </div>
+      </>}
       {[...new Set(BROWSE.map((b) => b.group))].map((g) => (
         <div key={g}>
           <div className="list-head" style={{ margin: "16px 4px 6px" }}><h2>{g}</h2></div>
           <div className="list-card">
             {BROWSE.filter((b) => b.group === g).map((b) => (
-              <a className="row-btn" key={b.name} href={b.url} target="_blank" rel="noreferrer">
+              <button className="row-btn" key={b.name} onClick={() => open(b)}>
                 <span className="act-ic"><Icon name="globe" size={17} /></span>
-                <span><b>{b.name}</b><span>{b.sub}</span></span>
+                <span><b>{b.name}</b><span>{b.sub}{b.embed ? "" : " · opens external"}</span></span>
                 <span className="end"><Icon name="chev" size={17} /></span>
-              </a>
+              </button>
             ))}
           </div>
         </div>
