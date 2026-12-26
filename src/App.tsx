@@ -10,6 +10,8 @@ import {
   loadActivity,
   loadBalances,
   quoteSwap,
+  TESTNET_EURC_ISSUER,
+  TESTNET_USDC_ISSUER,
   shortAddr,
   submitPayments,
   type ActivityItem,
@@ -39,15 +41,25 @@ const NAV: { id: Page; label: string; icon: IconName }[] = [
   { id: "shield", label: "Shield", icon: "shield" },
 ];
 
-const BROWSE = [
-  { name: "Stellar", sub: "stellar.org", url: "https://stellar.org" },
-  { name: "Developer docs", sub: "developers.stellar.org", url: "https://developers.stellar.org" },
-  { name: "Testnet explorer", sub: "stellar.expert", url: "https://stellar.expert/explorer/testnet" },
-  { name: "Friendbot", sub: "Free test XLM", url: "https://friendbot.stellar.org" },
-  { name: "Freighter wallet", sub: "freighter.app", url: "https://www.freighter.app" },
-  { name: "Soroban docs", sub: "Smart contracts", url: "https://developers.stellar.org/docs/build/smart-contracts" },
-  { name: "USDC on Stellar", sub: "circle.com", url: "https://www.circle.com/usdc/stellar" },
-  { name: "Stellar Private Payments", sub: "Privacy pool preview", url: "https://github.com/NethermindEth/stellar-private-payments" },
+const BROWSE: { group: string; name: string; sub: string; url: string }[] = [
+  { group: "Start", name: "Stellar", sub: "stellar.org", url: "https://stellar.org" },
+  { group: "Start", name: "Varial wallet", sub: "varialwallet.com", url: "https://varialwallet.com" },
+  { group: "Start", name: "Testnet explorer", sub: "stellar.expert", url: "https://stellar.expert/explorer/testnet" },
+  { group: "Start", name: "Friendbot", sub: "Free test XLM", url: "https://friendbot.stellar.org" },
+  { group: "Earn / DeFi", name: "Blend", sub: "Lending pools", url: "https://blend.capital" },
+  { group: "Earn / DeFi", name: "Curve", sub: "Stablecoin pools", url: "https://curve.finance" },
+  { group: "Earn / DeFi", name: "Sushi", sub: "Swap", url: "https://www.sushi.com" },
+  { group: "Bridges", name: "Axelar", sub: "Cross-chain", url: "https://axelar.network" },
+  { group: "Bridges", name: "Circle CCTP", sub: "Native USDC bridge", url: "https://www.circle.com/cross-chain-transfer-protocol" },
+  { group: "Bridges", name: "LayerZero", sub: "Cross-chain messages", url: "https://layerzero.network" },
+  { group: "Data / oracles", name: "Reflector", sub: "Stellar price oracle", url: "https://reflector.network" },
+  { group: "Data / oracles", name: "Pyth", sub: "Price feeds", url: "https://pyth.network" },
+  { group: "Data / oracles", name: "Chainlink", sub: "Price feeds", url: "https://chain.link" },
+  { group: "Data / oracles", name: "RedStone", sub: "Price feeds", url: "https://redstone.finance" },
+  { group: "Build", name: "Developer docs", sub: "developers.stellar.org", url: "https://developers.stellar.org" },
+  { group: "Build", name: "Soroban docs", sub: "Smart contracts", url: "https://developers.stellar.org/docs/build/smart-contracts" },
+  { group: "Build", name: "OpenZeppelin contracts", sub: "Stellar contracts", url: "https://github.com/OpenZeppelin/stellar-contracts" },
+  { group: "Privacy", name: "Stellar Private Payments", sub: "Privacy pool preview", url: "https://github.com/NethermindEth/stellar-private-payments" },
 ];
 
 function load<T>(key: string, fallback: T): T {
@@ -369,7 +381,7 @@ function Landing({ openApp }: { openApp: () => void }) {
             ))}
           </div>
           <div className="steps" id="how">
-            <div className="step"><span className="step-n">1</span><div><b>Open the app</b><p>Demo account or Freighter.</p></div></div>
+            <div className="step"><span className="step-n">1</span><div><b>Open the app</b><p>Demo account or Varial.</p></div></div>
             <div className="step"><span className="step-n">2</span><div><b>Set your splits</b><p>Names, addresses, percents.</p></div></div>
             <div className="step"><span className="step-n">3</span><div><b>Run payout</b><p>Everyone paid at once. <a href={EXPLORER_TX(PROVEN_TX)} target="_blank" rel="noreferrer">Proof tx</a></p></div></div>
           </div>
@@ -418,11 +430,11 @@ function SignIn({ onEnter, onBack, showToast }: {
           {busy === "demo" ? <><span className="spinner" />Setting up…</> : "Use testnet demo account"}
         </button>
         <button className="ghost-btn" onClick={freighter} disabled={!!busy}>
-          {busy === "freighter" ? "Connecting…" : "Connect Freighter"}
+          {busy === "freighter" ? "Connecting…" : "Connect Varial"}
         </button>
         {error && <p className="error-box">{error}</p>}
         <p className="signin-note"><Icon name="shield" size={15} />
-          Demo secret stays in this browser. Freighter: set network to Testnet. Signing implemented, untested with a real wallet.</p>
+          Demo secret stays in this browser. Varial: set network to Testnet. Signing implemented, untested with a real wallet.</p>
       </div>
     </div>
   );
@@ -453,8 +465,16 @@ function Home(props: {
   activity: ActivityItem[]; loading: boolean; hideBalance: boolean; toggleHide: () => void;
   go: (p: Page) => void; openSheet: (s: SheetKind) => void; showToast: (m: string) => void;
 }) {
-  const usdc = props.balances.find((b) => b.code === "USDC");
-  const others = props.balances.filter((b) => !b.native && b.code !== "USDC");
+  const stables = [
+    { code: "USDC", name: "USD Coin · Circle", badge: "$", color: "#2775ca",
+      held: props.balances.find((b) => b.code === "USDC" && b.issuer === TESTNET_USDC_ISSUER) },
+    { code: "EURC", name: "Euro Coin · Circle", badge: "€", color: "#1b4f9c",
+      held: props.balances.find((b) => b.code === "EURC" && b.issuer === TESTNET_EURC_ISSUER) },
+    { code: "PYUSD", name: "PayPal USD", badge: "P", color: "#003087",
+      held: props.balances.find((b) => b.code === "PYUSD") },
+  ];
+  const others = props.balances.filter(
+    (b) => !b.native && !stables.some((t) => t.held === b));
   return (
     <div className={props.active ? "panel active" : "panel"} data-panel="home">
       <div className="d-wrap w-balance"><div className="balance">
@@ -520,11 +540,13 @@ function Home(props: {
             <span className="t-name"><b>XLM</b><span>Stellar Lumens · testnet</span></span>
             <span className="t-val"><b>{fmt(props.balance ?? 0)}</b><span>held</span></span>
           </button>
-          <button className="token" onClick={() => props.go("swap")}>
-            <span className="coin-badge" style={{ background: "#2775ca" }}>$</span>
-            <span className="t-name"><b>USDC</b><span>{usdc ? "Held on testnet" : "Not held · no trustline"}</span></span>
-            <span className="t-val"><b>{usdc ? fmt(usdc.balance) : "0.00"}</b><span>{usdc ? "held" : "not held"}</span></span>
-          </button>
+          {stables.map((t) => (
+            <button className="token" key={t.code} onClick={() => props.go("swap")}>
+              <span className="coin-badge" style={{ background: t.color }}>{t.badge}</span>
+              <span className="t-name"><b>{t.code}</b><span>{t.held ? `${t.name} · held` : "Not held · no trustline"}</span></span>
+              <span className="t-val"><b>{t.held ? fmt(t.held.balance) : "0.00"}</b><span>{t.held ? "held" : "not held"}</span></span>
+            </button>
+          ))}
           {others.map((b) => (
             <div className="token" key={b.code + (b.issuer ?? "")}>
               <span className="coin-badge" style={{ background: "#5f5f55" }}>{b.code.slice(0, 1)}</span>
@@ -591,7 +613,7 @@ function SendSheet(props: {
         <div className="field"><label>Memo (optional)</label>
           <input className="input" value={memo} onChange={(e) => setMemo(e.target.value)} maxLength={28} placeholder="What is this for?" />
         </div>
-        {props.session.kind === "freighter" && <p className="note-line"><Icon name="shield" />Approve in Freighter. Keep it on Testnet.</p>}
+        {props.session.kind === "freighter" && <p className="note-line"><Icon name="shield" />Approve in Varial. Keep it on Testnet.</p>}
         <button className="cta-full" disabled={!valid} onClick={() => setStep("confirm")}>Review send</button>
       </>}
       {step === "confirm" && <>
@@ -637,15 +659,20 @@ function ReceiveSheet({ session, close, showToast }: {
 function DiscoverSheet({ close }: { close: () => void }) {
   return (
     <Sheet title="Browse Stellar" sub="Real links. Opens in a new tab." close={close}>
-      <div className="list-card">
-        {BROWSE.map((b) => (
-          <a className="row-btn" key={b.name} href={b.url} target="_blank" rel="noreferrer">
-            <span className="act-ic"><Icon name="globe" size={17} /></span>
-            <span><b>{b.name}</b><span>{b.sub}</span></span>
-            <span className="end"><Icon name="chev" size={17} /></span>
-          </a>
-        ))}
-      </div>
+      {[...new Set(BROWSE.map((b) => b.group))].map((g) => (
+        <div key={g}>
+          <div className="list-head" style={{ margin: "16px 4px 6px" }}><h2>{g}</h2></div>
+          <div className="list-card">
+            {BROWSE.filter((b) => b.group === g).map((b) => (
+              <a className="row-btn" key={b.name} href={b.url} target="_blank" rel="noreferrer">
+                <span className="act-ic"><Icon name="globe" size={17} /></span>
+                <span><b>{b.name}</b><span>{b.sub}</span></span>
+                <span className="end"><Icon name="chev" size={17} /></span>
+              </a>
+            ))}
+          </div>
+        </div>
+      ))}
     </Sheet>
   );
 }
@@ -654,7 +681,7 @@ function ProfileSheet({ session, close, signOut, showToast }: {
   session: Session; close: () => void; signOut: () => void; showToast: (m: string) => void;
 }) {
   return (
-    <Sheet title="Profile" sub={session.kind === "demo" ? "Demo account · testnet" : "Freighter · testnet"} close={close}>
+    <Sheet title="Profile" sub={session.kind === "demo" ? "Demo account · testnet" : "Varial · testnet"} close={close}>
       <p className="addr-box mono">{session.publicKey}</p>
       <p className="note-line"><Icon name="shield" />
         {session.kind === "demo"

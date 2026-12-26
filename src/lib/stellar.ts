@@ -104,7 +104,7 @@ export async function submitPayments(opts: {
   onStatus?: (status: string) => void;
 }): Promise<{ hash: string; ledger?: number }> {
   if (!opts.secret && !opts.freighterAddress) {
-    throw new Error("No signing account. Use the demo account or connect Freighter.");
+    throw new Error("No signing account. Use the demo account or connect Varial.");
   }
   const keypair = opts.secret ? Keypair.fromSecret(opts.secret) : null;
   const source = keypair ? keypair.publicKey() : (opts.freighterAddress as string);
@@ -158,7 +158,7 @@ export async function submitPayments(opts: {
     const freighter: any = await import("@stellar/freighter-api");
     const net = await freighter.getNetwork().catch(() => null);
     if (net?.networkPassphrase && net.networkPassphrase !== Networks.TESTNET) {
-      throw new Error("Your wallet is not on Stellar testnet. Switch Freighter to Testnet and try again.");
+      throw new Error("Your wallet is not on Stellar testnet. Switch Varial to Testnet and try again.");
     }
     const signed = await freighter.signTransaction(unsigned.toXDR(), {
       networkPassphrase: Networks.TESTNET,
@@ -208,7 +208,7 @@ export async function connectFreighter(): Promise<string> {
   const isConn = connected?.isConnected ?? connected === true;
   if (!isConn) {
     throw new Error(
-      "Freighter wallet not found in this browser. Install Freighter, or use the testnet demo account below."
+      "Varial wallet not found in this browser. Install Varial, or use the testnet demo account below."
     );
   }
   const access = await freighter.requestAccess();
@@ -218,7 +218,7 @@ export async function connectFreighter(): Promise<string> {
   const net = await freighter.getNetwork().catch(() => null);
   if (net?.networkPassphrase && net.networkPassphrase !== Networks.TESTNET) {
     throw new Error(
-      "Your wallet is not on Stellar testnet. Switch Freighter to Testnet, then connect again."
+      "Your wallet is not on Stellar testnet. Switch Varial to Testnet, then connect again."
     );
   }
   return address as string;
@@ -242,6 +242,11 @@ export async function loadBalances(publicKey: string): Promise<AssetBalance[]> {
 /** Testnet USDC issuer (Circle test asset used by Stellar docs). */
 export const TESTNET_USDC_ISSUER =
   "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
+
+/** Testnet EURC issuer (Circle test asset). PYUSD has no verified testnet
+ * issuer here, so the UI shows it as not held without inventing one. */
+export const TESTNET_EURC_ISSUER =
+  "GB3Q6QDZYTHWT7E5PVS3W7FUT5GVAFC5KSZFFLPU25GO7VTC3NM2ZTVO";
 
 /**
  * Real testnet quote from Horizon strict-send path finding, XLM <-> USDC.

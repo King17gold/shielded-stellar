@@ -6,6 +6,12 @@ Shielded is a payout app for creators and teams, built for
 [Stellar Hacks: Full Orbit](https://dorahacks.io/hackathon/stellar-hacks-full-orbit/detail)
 (December 2026). It runs on **Stellar testnet** today: test XLM only, no real money.
 
+Built on Stellar's 2026 stack: stablecoins (USDC, EURC, PYUSD), Varial
+wallet, and a Browse page into the live ecosystem (Blend, bridges, oracles).
+Confidential payouts are next, via Confidential Tokens and Stellar Private
+Payments. Agent-ready payouts (x402) are roadmap positioning only, not a
+claimed integration.
+
 **Live demo:** https://shielded-stellar.vercel.app
 **Repository:** https://github.com/King17gold/shielded-stellar
 
@@ -27,15 +33,18 @@ Shielded is a payout app for creators and teams, built for
 - **Swap quotes.** Live XLM/USDC quote from Horizon testnet path finding.
   Quote only: swap execution is not live yet, and testnet liquidity is not a
   real market price.
-- **Browse.** Quick links to Stellar, developer docs, the testnet explorer,
-  friendbot, Freighter and ecosystem pages. Lite/Pro toggle reveals the
-  Discover section on Home.
-- **Two ways in.** Connect a Freighter wallet (balance, activity, and
+- **Stablecoins.** Home shows XLM, USDC, EURC and PYUSD rows with real
+  Horizon balances where a trustline exists, otherwise "Not held".
+- **Browse.** Grouped real links: Blend, Curve and Sushi (DeFi), Axelar,
+  Circle CCTP and LayerZero (bridges), Reflector, Pyth, Chainlink and
+  RedStone (oracles), Stellar and Soroban docs, and privacy previews.
+  Lite/Pro toggle reveals the Discover section on Home.
+- **Two ways in.** Connect a Varial wallet (formerly Freighter) (balance, activity, and
   transaction signing for Send and Payouts, with a testnet network check), or
   use the built in testnet demo account: a keypair created in your browser,
   funded with 10,000 test XLM by friendbot, secret stored only in your
   browser's localStorage. The demo account path is the proven one (see
-  transaction hashes below). Freighter signing is implemented but has not yet
+  transaction hashes below). Varial signing is implemented but has not yet
   been tested with a real wallet, so test it on testnet first.
 
 ## Honest privacy limits
@@ -121,7 +130,7 @@ No environment variables or API keys are needed. Endpoints used:
 
 - Private pool transfers (Stellar Private Payments integration is the next step).
 - Swap execution. The Swap page shows a real Horizon testnet quote only.
-- Freighter signing is implemented but untested with a real wallet. The demo
+- Varial signing is implemented but untested with a real wallet. The demo
   account path is the one proven on testnet.
 - Mainnet. This is a testnet build; do not send real funds to demo addresses.
 - Passkey sign in and handle names.
