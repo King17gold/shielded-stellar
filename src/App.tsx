@@ -8,535 +8,553 @@ import {
   fundWithFriendbot,
   isValidAddress,
   loadActivity,
-  loadBalance,
+  loadBalances,
+  quoteSwap,
   shortAddr,
   submitPayments,
   type ActivityItem,
+  type AssetBalance,
 } from "./lib/stellar";
 
-/* Shielded on Stellar. Testnet build for Stellar Hacks: Full Orbit.
-   Honest privacy note: classic Stellar payments are public. This app does
-   atomic payout splits, payment links and selective receipts today, and
-   tracks Stellar Private Payments as the private pool roadmap. */
+/* Shielded on Stellar testnet. UI layout/density ported from the approved
+   mockup; Stellar yellow/black branding. Classic payments are public. */
 
-type Page = "home" | "getpaid" | "payouts" | "shield";
+type Page = "home" | "getpaid" | "payouts" | "swap" | "shield";
 type Session = { publicKey: string; secret?: string; kind: "demo" | "freighter" };
 type Recipient = { name: string; address: string; pct: number };
 type Pool = { id: string; name: string; total: string; recipients: Recipient[]; lastTx?: string };
 type Invoice = { id: string; title: string; amount: string; memo: string; createdAt: string };
+type SheetKind = "send" | "receive" | "discover" | "profile" | null;
 
 const PROVEN_TX = "d38be98cc42b5be8177fdd73cbac845e3bbeb57bdc775e654c655c7b60b759f0";
 const LS_SESSION = "shielded-stellar-session";
 const LS_POOLS = "shielded-stellar-pools";
 const LS_INVOICES = "shielded-stellar-invoices";
 
+const NAV: { id: Page; label: string; icon: IconName }[] = [
+  { id: "home", label: "Home", icon: "home" },
+  { id: "getpaid", label: "Get Paid", icon: "qr" },
+  { id: "payouts", label: "Payouts", icon: "users" },
+  { id: "swap", label: "Swap", icon: "swap" },
+  { id: "shield", label: "Shield", icon: "shield" },
+];
+
+const BROWSE = [
+  { name: "Stellar", sub: "stellar.org", url: "https://stellar.org" },
+  { name: "Developer docs", sub: "developers.stellar.org", url: "https://developers.stellar.org" },
+  { name: "Testnet explorer", sub: "stellar.expert", url: "https://stellar.expert/explorer/testnet" },
+  { name: "Friendbot", sub: "Free test XLM", url: "https://friendbot.stellar.org" },
+  { name: "Freighter wallet", sub: "freighter.app", url: "https://www.freighter.app" },
+  { name: "Soroban docs", sub: "Smart contracts", url: "https://developers.stellar.org/docs/build/smart-contracts" },
+  { name: "USDC on Stellar", sub: "circle.com", url: "https://www.circle.com/usdc/stellar" },
+  { name: "Stellar Private Payments", sub: "Privacy pool preview", url: "https://github.com/NethermindEth/stellar-private-payments" },
+];
+
 function load<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
     return raw ? (JSON.parse(raw) as T) : fallback;
-  } catch {
-    return fallback;
-  }
+  } catch { return fallback; }
 }
-function save(key: string, value: unknown) {
-  localStorage.setItem(key, JSON.stringify(value));
-}
+function save(key: string, value: unknown) { localStorage.setItem(key, JSON.stringify(value)); }
 function fmt(n: string | number, dp = 2): string {
   const v = Number(n);
   if (!isFinite(v)) return "0.00";
   return v.toLocaleString("en-US", { minimumFractionDigits: dp, maximumFractionDigits: dp });
 }
+async function copyText(text: string, toast: (m: string) => void, label: string) {
+  try { await navigator.clipboard.writeText(text); toast(`${label} copied`); }
+  catch { toast("Copy failed"); }
+}
 
-function Qr({ value, size = 180 }: { value: string; size?: number }) {
+type IconName = "shield" | "lock" | "arrow" | "back" | "chev" | "send" | "receive" | "swap" | "flip"
+  | "qr" | "users" | "bell" | "eye" | "eyeOff" | "home" | "check" | "copy" | "doc" | "search"
+  | "settings" | "x" | "refresh" | "globe";
+const PATHS: Record<IconName, React.ReactNode> = {
+  shield: <><path d="M12 3l7 3v5c0 4.6-3 7.7-7 9-4-1.3-7-4.4-7-9V6z" /><path d="M9.2 12l2 2 3.6-3.8" /></>,
+  lock: <><rect x="5" y="10.5" width="14" height="9.5" rx="2.5" /><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" /></>,
+  arrow: <><path d="M4 12h15M13.5 6l6 6-6 6" /></>,
+  back: <path d="M15 5l-7 7 7 7" />,
+  chev: <path d="M9 5l7 7-7 7" />,
+  send: <><path d="M21 3L10.5 13.5M21 3l-6.8 18-3.7-7.5L3 9.8z" /></>,
+  receive: <><path d="M12 4v11M7 10.5L12 15.5l5-5" /><path d="M4.5 19.5h15" /></>,
+  swap: <><path d="M7 4L3.5 7.5 7 11" /><path d="M3.5 7.5H20" /><path d="M17 13l3.5 3.5L17 20" /><path d="M20.5 16.5H4" /></>,
+  flip: <><path d="M12 4v13M7.5 13L12 17.5 16.5 13" /><path d="M5 20.5h14" /></>,
+  qr: <><rect x="4" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" /><path d="M13.5 13.5h3v3h-3zM20 17v3h-3" /></>,
+  users: <><circle cx="9" cy="8.5" r="3.5" /><path d="M3.5 20c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5" /><path d="M16 5.6a3.5 3.5 0 0 1 0 5.9M17.8 15.4c1.5.7 2.4 2.2 2.7 4.6" /></>,
+  bell: <><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 3h-15z" /><path d="M10 21a2.2 2.2 0 0 0 4 0" /></>,
+  eye: <><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="3" /></>,
+  eyeOff: <><path d="M4 4l16 16" /><path d="M9.9 6.2A9.6 9.6 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3 3.6M6.1 8A16.6 16.6 0 0 0 2.5 12S6 18 12 18c1.2 0 2.3-.2 3.3-.6" /></>,
+  home: <><path d="M4 11l8-7 8 7" /><path d="M6.5 9.5V20h11V9.5" /><path d="M10 20v-5h4v5" /></>,
+  check: <path d="M4.5 12.5l5 5L19.5 7" />,
+  copy: <><rect x="9" y="9" width="11" height="11" rx="2.5" /><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5" /></>,
+  doc: <><path d="M7 3h7l4 4v14H7z" /><path d="M14 3v4h4M10 12h5M10 16h5" /></>,
+  search: <><circle cx="11" cy="11" r="7" /><path d="M20.5 20.5L16.7 16.7" /></>,
+  settings: <><path d="M4 7h8M18 7h2M4 17h2M12 17h8" /><circle cx="15" cy="7" r="2.4" /><circle cx="9" cy="17" r="2.4" /></>,
+  x: <path d="M6 6l12 12M18 6L6 18" />,
+  refresh: <><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4" /></>,
+  globe: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z" /></>,
+};
+function Icon({ name, size = 22 }: { name: IconName; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{PATHS[name]}</svg>
+  );
+}
+function Brand() {
+  return <div className="brand"><span className="mark"><Icon name="shield" size={17} /></span>Shielded</div>;
+}
+function Figure() {
+  return (
+    <div className="figure" aria-hidden>
+      <svg viewBox="0 0 120 120" width="100%" height="100%">
+        <ellipse className="shadow-ellipse" cx="60" cy="108" rx="30" ry="6" fill="#0a0a0a" />
+        <g className="coin"><circle cx="22" cy="30" r="10" fill="#fdda24" /><text x="22" y="35" textAnchor="middle" fontSize="12" fontWeight="800" fill="#0f0f0f" fontFamily="Manrope,sans-serif">*</text></g>
+        <g className="coin2"><circle cx="100" cy="44" r="8" fill="#fff" /><text x="100" y="48.5" textAnchor="middle" fontSize="10" fontWeight="800" fill="#8a6d00" fontFamily="Manrope,sans-serif">$</text></g>
+        <g className="bob">
+          <path d="M60 14c10 4.6 19 7 27 7.6v26c0 24-11.6 40.4-27 48.4C44.6 88 33 71.6 33 47.6v-26c8-.6 17-3 27-7.6z" fill="#fff8d6" stroke="#f0df8a" strokeWidth="1.5" />
+          <path d="M60 22c7.4 3.4 14.2 5.4 20 6.2v19.4c0 19-8.6 32.4-20 39-11.4-6.6-20-20-20-39V28.2c5.8-.8 12.6-2.8 20-6.2z" fill="#fdda24" />
+          <circle cx="51" cy="50" r="3.4" fill="#0f0f0f" /><circle cx="69" cy="50" r="3.4" fill="#0f0f0f" />
+          <path d="M52 61c2.4 2.8 5 4.2 8 4.2s5.6-1.4 8-4.2" fill="none" stroke="#0f0f0f" strokeWidth="3.2" strokeLinecap="round" />
+          <circle cx="44" cy="58" r="3.6" fill="#fff" opacity=".85" /><circle cx="76" cy="58" r="3.6" fill="#fff" opacity=".85" />
+          <g className="arm"><path d="M85 58c6-2 10-6.4 11.6-12" fill="none" stroke="#0f0f0f" strokeWidth="6" strokeLinecap="round" /></g>
+          <path d="M35 60c-5.4.6-9.6 3.6-12 8" fill="none" stroke="#0f0f0f" strokeWidth="6" strokeLinecap="round" />
+        </g>
+      </svg>
+    </div>
+  );
+}
+function Qr({ value }: { value: string }) {
   const [src, setSrc] = useState("");
   useEffect(() => {
-    QRCode.toDataURL(value, { width: size * 2, margin: 1, color: { dark: "#0f0f0f", light: "#ffffff" } })
-      .then(setSrc)
-      .catch(() => setSrc(""));
-  }, [value, size]);
-  return src ? (
-    <img className="qr" src={src} width={size} height={size} alt="Payment QR code" />
-  ) : (
-    <div className="qr qr-empty" style={{ width: size, height: size }}>QR</div>
-  );
+    QRCode.toDataURL(value, { width: 340, margin: 1, color: { dark: "#0f0f0f", light: "#ffffff" } })
+      .then(setSrc).catch(() => setSrc(""));
+  }, [value]);
+  return <div className="qr-box">{src ? <img src={src} alt="Payment QR code" /> : <span className="muted small">QR</span>}</div>;
 }
-
-function Logo() {
+function Sheet({ title, sub, close, children }: {
+  title: string; sub?: string; close: () => void; children: React.ReactNode;
+}) {
+  const [show, setShow] = useState(false);
+  useEffect(() => { const r = requestAnimationFrame(() => setShow(true)); return () => cancelAnimationFrame(r); }, []);
   return (
-    <span className="logo">
-      <span className="logo-mark" aria-hidden>
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
-          <path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z" fill="#0f0f0f" />
-          <path d="M9 12l2 2 4-4" stroke="#fdda24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      </span>
-      Shielded
-    </span>
+    <>
+      <div className={show ? "backdrop show" : "backdrop"} onClick={close} />
+      <div className={show ? "sheet show" : "sheet"} role="dialog" aria-modal="true" aria-label={title}>
+        <div className="grab" />
+        <div className="sheet-head"><h3>{title}</h3>
+          <button className="x-btn" onClick={close} aria-label="Close"><Icon name="x" size={17} /></button></div>
+        {sub && <p className="sheet-sub">{sub}</p>}
+        {children}
+      </div>
+    </>
   );
 }
-
-const NAV: { id: Page; label: string; icon: string }[] = [
-  { id: "home", label: "Home", icon: "M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1v-9z" },
-  { id: "getpaid", label: "Get Paid", icon: "M12 3v12m0 0l-4-4m4 4l4-4M4 19h16" },
-  { id: "payouts", label: "Payouts", icon: "M4 7h13M13 3l4 4-4 4M20 17H7m4-4l-4 4 4 4" },
-  { id: "shield", label: "Shield", icon: "M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z" },
-];
+function Switch({ on, toggle, label }: { on: boolean; toggle: () => void; label: string }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} aria-label={label}
+      className={on ? "switch on" : "switch"} onClick={toggle}><i /></button>
+  );
+}
 
 export default function App() {
   const [view, setView] = useState<"landing" | "signin" | "app">("landing");
   const [page, setPage] = useState<Page>("home");
   const [session, setSession] = useState<Session | null>(() => load<Session | null>(LS_SESSION, null));
-  const [balance, setBalance] = useState<string | null>(null);
+  const [balances, setBalances] = useState<AssetBalance[]>([]);
   const [activity, setActivity] = useState<ActivityItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState("");
-  const [sheet, setSheet] = useState<null | "send" | "receive">(null);
+  const [sheet, setSheet] = useState<SheetKind>(null);
   const [sendPrefill, setSendPrefill] = useState({ to: "", amount: "", memo: "" });
   const [hideBalance, setHideBalance] = useState(false);
+  const [pro, setPro] = useState(false);
 
   const toastTimer = useRef<number>(0);
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(""), 3400);
+    toastTimer.current = window.setTimeout(() => setToast(""), 2600);
   }, []);
 
-  // Payment link: ?pay=ADDRESS&amount=10&memo=Invoice
+  useEffect(() => { document.body.classList.toggle("pro", pro); }, [pro]);
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const pay = params.get("pay");
     if (pay && isValidAddress(pay)) {
-      setSendPrefill({
-        to: pay,
-        amount: params.get("amount") ?? "",
-        memo: params.get("memo") ?? "",
-      });
+      setSendPrefill({ to: pay, amount: params.get("amount") ?? "", memo: params.get("memo") ?? "" });
       setView(session ? "app" : "signin");
       if (session) setSheet("send");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const balance = balances.find((b) => b.native)?.balance ?? null;
   const refresh = useCallback(async () => {
     if (!session) return;
     setLoading(true);
     try {
-      const [bal, act] = await Promise.all([
-        loadBalance(session.publicKey),
-        loadActivity(session.publicKey),
-      ]);
-      setBalance(bal);
-      setActivity(act);
-    } catch {
-      setBalance(null);
-    } finally {
-      setLoading(false);
-    }
+      const [bals, act] = await Promise.all([loadBalances(session.publicKey), loadActivity(session.publicKey)]);
+      setBalances(bals); setActivity(act);
+    } catch { setBalances([]); } finally { setLoading(false); }
   }, [session]);
-
-  useEffect(() => {
-    if (view === "app") refresh();
-  }, [view, refresh]);
+  useEffect(() => { if (view === "app") refresh(); }, [view, refresh]);
 
   function enterApp(s: Session) {
-    setSession(s);
-    save(LS_SESSION, s);
-    setView("app");
-    setPage("home");
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("pay")) setSheet("send");
+    setSession(s); save(LS_SESSION, s); setView("app"); setPage("home");
+    if (new URLSearchParams(window.location.search).get("pay")) setSheet("send");
   }
-
   function signOut() {
-    setSession(null);
-    localStorage.removeItem(LS_SESSION);
-    setBalance(null);
-    setActivity([]);
-    setView("landing");
+    setSession(null); localStorage.removeItem(LS_SESSION);
+    setBalances([]); setActivity([]); setSheet(null); setView("landing");
   }
-
-  if (view === "landing") {
-    return (
-      <div className="landing">
-        <header className="landing-nav">
-          <Logo />
-          <span className="testnet-pill">Stellar Testnet</span>
-          <button className="btn btn-dark btn-sm" onClick={() => setView(session ? "app" : "signin")}>
-            Open App
-          </button>
-        </header>
-        <section className="hero">
-          <div className="hero-copy">
-            <p className="eyebrow">Payouts for creators and teams</p>
-            <h1>Pay your whole team in one tap. Keep your business yours.</h1>
-            <p className="hero-sub">
-              Shielded runs payout pools on Stellar. One transaction pays every
-              clipper, editor and mod their exact split. Fast, cheap, and built
-              for private payments as Stellar Private Payments opens up.
-            </p>
-            <div className="hero-cta">
-              <button className="btn btn-yellow btn-lg" onClick={() => setView(session ? "app" : "signin")}>
-                Open App
-              </button>
-              <a className="btn btn-ghost btn-lg" href="#how">How it works</a>
-            </div>
-            <p className="hero-note">Live on Stellar testnet. Test XLM only, no real money.</p>
-            <p className="hero-note">
-              Proven on testnet: one transaction paid 25 / 15 / 10 XLM to 3 people.{" "}
-              <a href={EXPLORER_TX(PROVEN_TX)} target="_blank" rel="noreferrer">See the transaction</a>
-            </p>
-          </div>
-          <div className="hero-card" aria-hidden>
-            <div className="hero-card-top">
-              <span>Payout pool</span>
-              <span className="chip chip-dark">1 transaction</span>
-            </div>
-            <div className="hero-amount">50.00 <small>XLM</small></div>
-            <div className="hero-rows">
-              <div><span>Clipper A</span><b>25.00</b></div>
-              <div><span>Editor B</span><b>15.00</b></div>
-              <div><span>Mod C</span><b>10.00</b></div>
-            </div>
-            <div className="hero-bar"><span style={{ width: "100%" }} /></div>
-            <p className="hero-card-note">Everyone paid at once, or nobody is. No half paid team.</p>
-          </div>
-        </section>
-        <section className="features" id="how">
-          {[
-            ["Atomic payout pools", "Set splits once. Run the pool and Stellar pays everyone in a single transaction."],
-            ["Get paid by link and QR", "Send an invoice link or QR. The payer lands straight on a ready to pay screen."],
-            ["Selective receipts", "Share proof of a payout with only the people who need to see it."],
-            ["Private by roadmap", "Classic Stellar payments are public, and we say so. The Shield page tracks the private pool path honestly."],
-          ].map(([title, body]) => (
-            <article className="feature-card" key={title}>
-              <h3>{title}</h3>
-              <p>{body}</p>
-            </article>
-          ))}
-        </section>
-        <footer className="landing-foot">
-          <Logo />
-          <p>Built for Stellar Hacks: Full Orbit. Testnet build, December 2026.</p>
-        </footer>
-        {toast && <div className="toast">{toast}</div>}
-      </div>
-    );
-  }
-
-  if (view === "signin") {
-    return (
-      <SignIn
-        onEnter={enterApp}
-        onBack={() => setView("landing")}
-        showToast={showToast}
-      />
-    );
-  }
+  const openApp = () => setView(session ? "app" : "signin");
+  const pageIdx = NAV.findIndex((n) => n.id === page);
+  const score = hygieneScore(activity);
 
   return (
-    <div className="shell">
-      <aside className="sidebar">
-        <Logo />
-        <span className="testnet-pill">Stellar Testnet</span>
-        <nav className="side-nav">
-          {NAV.map((n) => (
-            <button key={n.id} className={page === n.id ? "nav-item active" : "nav-item"} onClick={() => setPage(n.id)}>
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={n.icon} /></svg>
-              {n.label}
-            </button>
-          ))}
-        </nav>
-        <div className="side-account">
-          <p className="muted small">Signed in as</p>
-          <p className="mono small">{session ? shortAddr(session.publicKey) : ""}</p>
-          <button className="link-btn" onClick={signOut}>Sign out</button>
-        </div>
-      </aside>
-
-      <main className="main">
-        <header className="app-head">
-          <div className="mobile-only"><Logo /></div>
-          <span className="testnet-pill">Testnet · test XLM</span>
-          <button className="icon-btn" onClick={refresh} aria-label="Refresh balance" title="Refresh">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4" /></svg>
-          </button>
-        </header>
-
-        {page === "home" && session && (
-          <Home
-            session={session}
-            balance={balance}
-            activity={activity}
-            loading={loading}
-            hideBalance={hideBalance}
-            toggleHide={() => setHideBalance(!hideBalance)}
-            onSend={() => setSheet("send")}
-            onReceive={() => setSheet("receive")}
-            goPayouts={() => setPage("payouts")}
-            goGetPaid={() => setPage("getpaid")}
-            goShield={() => setPage("shield")}
-            signOut={signOut}
-            showToast={showToast}
-          />
-        )}
-        {page === "getpaid" && session && (
-          <GetPaid session={session} showToast={showToast} activity={activity} />
-        )}
-        {page === "payouts" && session && (
-          <Payouts session={session} balance={balance} showToast={showToast} refresh={refresh} />
-        )}
-        {page === "shield" && session && (
-          <Shield session={session} activity={activity} showToast={showToast} />
-        )}
-      </main>
-
-      <nav className="bottom-nav">
-        <span
-          className="nav-pill"
-          aria-hidden
-          style={{ transform: `translateX(${NAV.findIndex((n) => n.id === page) * 100}%)` }}
-        />
-        {NAV.map((n) => (
-          <button key={n.id} className={page === n.id ? "bottom-item active" : "bottom-item"} onClick={() => setPage(n.id)}>
-            <span className="bottom-icon">
-              <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={n.icon} /></svg>
-            </span>
-            {n.label}
-          </button>
-        ))}
-      </nav>
-
-      {sheet === "send" && session && (
-        <SendSheet
-          session={session}
-          prefill={sendPrefill}
-          balance={balance}
-          close={() => setSheet(null)}
-          showToast={showToast}
-          refresh={refresh}
-        />
+    <div className="phone">
+      {view === "landing" && <Landing openApp={openApp} />}
+      {view === "signin" && (
+        <section className="screen active" id="screen-signin">
+          <SignIn onEnter={enterApp} onBack={() => setView("landing")} showToast={showToast} />
+        </section>
       )}
-      {sheet === "receive" && session && (
-        <ReceiveSheet session={session} close={() => setSheet(null)} showToast={showToast} />
+      {view === "app" && session && (
+        <>
+          <section className="screen active" id="screen-app">
+            <aside className="sidebar" aria-label="App navigation">
+              <div className="brand side-brand"><span className="mark"><Icon name="shield" size={17} /></span>Shielded</div>
+              <nav className="side-nav">
+                <span className="side-pill" style={{ transform: `translateY(${pageIdx * 52}px)` }} />
+                {NAV.map((n) => (
+                  <button key={n.id} className={page === n.id ? "side-item on" : "side-item"} onClick={() => setPage(n.id)}>
+                    <Icon name={n.icon} size={20} />{n.label}
+                  </button>
+                ))}
+              </nav>
+              <div className="side-label">Shortcuts</div>
+              <button className="side-link" onClick={() => setSheet("discover")}><Icon name="globe" size={18} />Browse</button>
+              <a className="side-link" href={EXPLORER_ACCOUNT(session.publicKey)} target="_blank" rel="noreferrer"><Icon name="search" size={18} />Explorer</a>
+              <a className="side-link" href="https://friendbot.stellar.org" target="_blank" rel="noreferrer"><Icon name="receive" size={18} />Friendbot</a>
+              <div className="side-spacer" />
+              <button className="side-privacy" onClick={() => setPage("shield")}>
+                <span className="side-privacy-ic"><Icon name="shield" size={18} /></span>
+                <span><b>Hygiene score {score}</b><small>Payments are public</small></span>
+              </button>
+              <div className="side-label">Mode</div>
+              <div className={pro ? "side-mode pro" : "side-mode"}>
+                <span className="side-mode-pill" />
+                <button className={!pro ? "on" : ""} onClick={() => setPro(false)}>Lite</button>
+                <button className={pro ? "on" : ""} onClick={() => setPro(true)}>Pro</button>
+              </div>
+              <button className="side-profile" onClick={() => setSheet("profile")}>
+                <span className="avatar">{session.kind === "demo" ? "D" : "F"}</span>
+                <span className="who"><b>{shortAddr(session.publicKey)}</b><span>Profile &amp; settings</span></span>
+                <span className="side-profile-ic"><Icon name="settings" size={18} /></span>
+              </button>
+            </aside>
+
+            <div className="scroll app-scroll">
+              <div className="app-top">
+                <button className="desk-search" onClick={() => setSheet("discover")}>
+                  <Icon name="search" size={17} />Browse Stellar
+                </button>
+                <button className="avatar" onClick={() => setSheet("profile")} aria-label="Profile and settings">
+                  {session.kind === "demo" ? "D" : "F"}
+                </button>
+                <div className="who"><b>{shortAddr(session.publicKey)}</b><span>Testnet account</span></div>
+                <div className="mode-toggle">
+                  <span className={pro ? "mode-pill pro" : "mode-pill"} />
+                  <button className={!pro ? "on" : ""} onClick={() => setPro(false)}>Lite</button>
+                  <button className={pro ? "on" : ""} onClick={() => setPro(true)}>Pro</button>
+                </div>
+                <button className="desk-send" onClick={() => setSheet("send")}><Icon name="send" size={16} />Send</button>
+                <button className="icon-btn" onClick={refresh} aria-label="Refresh balance"><Icon name="refresh" size={19} /></button>
+              </div>
+
+              <Home active={page === "home"} session={session} balance={balance} balances={balances}
+                activity={activity} loading={loading} hideBalance={hideBalance}
+                toggleHide={() => setHideBalance(!hideBalance)} go={setPage}
+                openSheet={setSheet} showToast={showToast} />
+              <GetPaid active={page === "getpaid"} session={session} activity={activity} showToast={showToast} />
+              <Payouts active={page === "payouts"} session={session} balance={balance}
+                showToast={showToast} refresh={refresh} />
+              <Swap active={page === "swap"} balances={balances} showToast={showToast} />
+              <Shield active={page === "shield"} activity={activity} showToast={showToast} />
+            </div>
+          </section>
+
+          <nav className="bottom-nav show" aria-label="App navigation">
+            <div className="nav-inner">
+              <span className="nav-pill" style={{ transform: `translateX(calc(${pageIdx * 100}% + ${pageIdx * 6}px))` }} />
+              {NAV.map((n) => (
+                <button key={n.id} className={page === n.id ? "nav-item on" : "nav-item"} onClick={() => setPage(n.id)}>
+                  <Icon name={n.icon} size={21} />{n.label}
+                </button>
+              ))}
+            </div>
+          </nav>
+
+          {sheet === "send" && (
+            <SendSheet session={session} prefill={sendPrefill} balance={balance}
+              close={() => setSheet(null)} refresh={refresh} />
+          )}
+          {sheet === "receive" && (
+            <ReceiveSheet session={session} close={() => setSheet(null)} showToast={showToast} />
+          )}
+          {sheet === "discover" && <DiscoverSheet close={() => setSheet(null)} />}
+          {sheet === "profile" && (
+            <ProfileSheet session={session} close={() => setSheet(null)} signOut={signOut} showToast={showToast} />
+          )}
+        </>
       )}
-      {toast && <div className="toast">{toast}</div>}
+      <div className={toast ? "toast show" : "toast"} role="status">
+        <Icon name="check" size={15} /><span>{toast}</span>
+      </div>
     </div>
   );
 }
 
-function SignIn({
-  onEnter,
-  onBack,
-  showToast,
-}: {
-  onEnter: (s: Session) => void;
-  onBack: () => void;
-  showToast: (m: string) => void;
+function hygieneScore(activity: ActivityItem[]): number {
+  const sent = activity.filter((a) => !a.incoming);
+  const uniq = new Set(sent.map((a) => a.to)).size;
+  const ok = [true, sent.length > 0, uniq >= 2, activity.length > 0, true, false].filter(Boolean).length;
+  return Math.round((ok / 6) * 100);
+}
+
+function Landing({ openApp }: { openApp: () => void }) {
+  const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth" });
+  return (
+    <section className="screen active">
+      <div className="scroll">
+        <div className="land-top">
+          <Brand />
+          <nav className="land-nav" aria-label="Landing">
+            <button onClick={() => jump("features")}>Features</button>
+            <button onClick={() => jump("how")}>How it works</button>
+            <button onClick={() => jump("privacy")}>Privacy</button>
+          </nav>
+          <button className="open-mini" onClick={openApp}>Open App</button>
+        </div>
+        <div className="hero">
+          <span className="hero-tag"><Icon name="lock" size={13} /> Stellar testnet</span>
+          <h1>Pay your team.<br /><em>One transaction.</em></h1>
+          <p>Exact splits for every clipper, editor and mod. No half-paid team.</p>
+          <div className="hero-row">
+            <div>
+              <button className="cta-white" onClick={openApp}>Open App <Icon name="arrow" size={17} /></button>
+              <div className="hero-note">Demo account · 10,000 test XLM</div>
+            </div>
+            <Figure />
+          </div>
+        </div>
+        <div className="land-body">
+          <h2 className="sec-title" id="features">One app for your money</h2>
+          <p className="sec-sub">Payouts, links, QR and receipts.</p>
+          <div className="feat">
+            {([
+              ["send", "linear-gradient(135deg,#f5cf00,#ffe97a)", "Send & receive", "Real testnet payments, QR and links."],
+              ["qr", "linear-gradient(135deg,#0f0f0f,#4a3f00)", "Get paid by link", "Invoice links with amount filled in."],
+              ["users", "linear-gradient(135deg,#ffe97a,#fff3b0)", "Payouts, auto-split", "One tap pays the whole crew."],
+              ["swap", "linear-gradient(135deg,#2b2708,#8a7400)", "Swap quotes", "Live testnet rate. Execution next."],
+            ] as [IconName, string, string, string][]).map(([icon, bg, title, body], i) => (
+              <div className="feat-card" key={title} id={i === 0 ? "privacy" : undefined}>
+                <span className="feat-ic" style={{ background: bg, color: i === 1 || i === 3 ? "#fdda24" : "#0f0f0f" }}>
+                  <Icon name={icon} size={21} />
+                </span>
+                <div><h3>{title}</h3><p>{body}</p></div>
+              </div>
+            ))}
+          </div>
+          <div className="steps" id="how">
+            <div className="step"><span className="step-n">1</span><div><b>Open the app</b><p>Demo account or Freighter.</p></div></div>
+            <div className="step"><span className="step-n">2</span><div><b>Set your splits</b><p>Names, addresses, percents.</p></div></div>
+            <div className="step"><span className="step-n">3</span><div><b>Run payout</b><p>Everyone paid at once. <a href={EXPLORER_TX(PROVEN_TX)} target="_blank" rel="noreferrer">Proof tx</a></p></div></div>
+          </div>
+          <button className="cta-grad" onClick={openApp}>Open App <Icon name="arrow" size={18} /></button>
+          <p className="land-foot">Testnet build · Classic payments are public · Private pool next</p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function SignIn({ onEnter, onBack, showToast }: {
+  onEnter: (s: Session) => void; onBack: () => void; showToast: (m: string) => void;
 }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-
   async function demo() {
-    setBusy("demo");
-    setError("");
+    setBusy("demo"); setError("");
     try {
       const existing = load<Session | null>(LS_SESSION, null);
-      if (existing?.secret) {
-        onEnter(existing);
-        return;
-      }
+      if (existing?.secret) { onEnter(existing); return; }
       const kp = createDemoKeypair();
-      showToast("Creating your testnet account...");
+      showToast("Creating testnet account");
       await fundWithFriendbot(kp.publicKey);
       onEnter({ publicKey: kp.publicKey, secret: kp.secret, kind: "demo" });
-    } catch (e: any) {
-      setError(e?.message ?? "Could not create the demo account. Try again.");
-    } finally {
-      setBusy("");
-    }
+    } catch (e: any) { setError(e?.message ?? "Could not create the demo account."); }
+    finally { setBusy(""); }
   }
-
   async function freighter() {
-    setBusy("freighter");
-    setError("");
+    setBusy("freighter"); setError("");
     try {
       const address = await connectFreighter();
       onEnter({ publicKey: address, kind: "freighter" });
-      showToast("Wallet connected on Stellar testnet.");
-    } catch (e: any) {
-      setError(e?.message ?? "Wallet connect failed.");
-    } finally {
-      setBusy("");
-    }
+      showToast("Wallet connected");
+    } catch (e: any) { setError(e?.message ?? "Wallet connect failed."); }
+    finally { setBusy(""); }
   }
-
   return (
-    <div className="signin-wrap">
-      <div className="signin-card">
-        <button className="link-btn" onClick={onBack}>← Back</button>
-        <Logo />
-        <h2>Welcome to Shielded</h2>
-        <p className="muted">
-          This build runs on <b>Stellar testnet</b>. Balances are test XLM with
-          no real value. Pick how to enter.
-        </p>
-        <button className="btn btn-yellow btn-block btn-lg" onClick={demo} disabled={!!busy}>
-          {busy === "demo" ? "Setting up your account..." : "Use testnet demo account"}
+    <div className="signin">
+      <button className="back" onClick={onBack} aria-label="Back"><Icon name="back" size={18} /></button>
+      <div className="signin-mid">
+        <Figure />
+        <h1>Your money.<br />Nobody else's business.</h1>
+        <p className="sub">Stellar testnet. Test XLM only.</p>
+        <button className="passkey-btn" onClick={demo} disabled={!!busy}>
+          {busy === "demo" ? <><span className="spinner" />Setting up…</> : "Use testnet demo account"}
         </button>
-        <p className="small muted center">
-          Creates a keypair in your browser, funds it with 10,000 test XLM from
-          friendbot. The secret stays in this browser only. Never use it for real funds.
-        </p>
-        <div className="divider"><span>or</span></div>
-        <button className="btn btn-dark btn-block btn-lg" onClick={freighter} disabled={!!busy}>
-          {busy === "freighter" ? "Connecting..." : "Connect Freighter wallet"}
+        <button className="ghost-btn" onClick={freighter} disabled={!!busy}>
+          {busy === "freighter" ? "Connecting…" : "Connect Freighter"}
         </button>
-        <p className="small muted center">
-          View balance and activity, send, and run payouts. You approve each
-          transaction in Freighter. Set the wallet network to Testnet first.
-        </p>
         {error && <p className="error-box">{error}</p>}
+        <p className="signin-note"><Icon name="shield" size={15} />
+          Demo secret stays in this browser. Freighter: set network to Testnet. Signing implemented, untested with a real wallet.</p>
       </div>
     </div>
+  );
+}
+
+function ActivityRows({ items, limit = 6 }: { items: ActivityItem[]; limit?: number }) {
+  if (!items.length) return <div className="empty">No payments yet.</div>;
+  return (
+    <>
+      {items.slice(0, limit).map((a) => (
+        <a className="act-row" key={a.id} href={EXPLORER_TX(a.txHash)} target="_blank" rel="noreferrer">
+          <span className="act-ic"><Icon name={a.incoming ? "receive" : "send"} size={17} /></span>
+          <span className="act-main">
+            <b>{a.incoming ? "Received" : "Sent"} · {shortAddr((a.incoming ? a.from : a.to) ?? "")}</b>
+            <span>{new Date(a.createdAt).toLocaleDateString()} · view tx</span>
+          </span>
+          <span className={a.incoming ? "act-amt" : "act-amt out"}>
+            <b>{a.incoming ? "+" : "−"}{fmt(a.amount ?? 0)} {a.asset}</b>
+          </span>
+        </a>
+      ))}
+    </>
   );
 }
 
 function Home(props: {
-  session: Session;
-  balance: string | null;
-  activity: ActivityItem[];
-  loading: boolean;
-  hideBalance: boolean;
-  toggleHide: () => void;
-  onSend: () => void;
-  onReceive: () => void;
-  goPayouts: () => void;
-  goGetPaid: () => void;
-  goShield: () => void;
-  signOut: () => void;
-  showToast: (m: string) => void;
+  active: boolean; session: Session; balance: string | null; balances: AssetBalance[];
+  activity: ActivityItem[]; loading: boolean; hideBalance: boolean; toggleHide: () => void;
+  go: (p: Page) => void; openSheet: (s: SheetKind) => void; showToast: (m: string) => void;
 }) {
-  const { session, balance, activity } = props;
+  const usdc = props.balances.find((b) => b.code === "USDC");
+  const others = props.balances.filter((b) => !b.native && b.code !== "USDC");
   return (
-    <div className="page">
-      <div className="balance-card">
-        <div className="balance-top">
-          <span>Testnet balance</span>
-          <button className="eye-btn" onClick={props.toggleHide} aria-label="Show or hide balance">
-            {props.hideBalance ? "Show" : "Hide"}
+    <div className={props.active ? "panel active" : "panel"} data-panel="home">
+      <div className="d-wrap w-balance"><div className="balance">
+        <div className="bal-label">Testnet balance
+          <button onClick={props.toggleHide} aria-label="Hide balance">
+            <Icon name={props.hideBalance ? "eyeOff" : "eye"} size={17} />
           </button>
         </div>
-        <div className="balance-amount">
-          {props.loading && balance === null
-            ? "Loading..."
-            : props.hideBalance
-              ? "••••••"
-              : `${fmt(balance ?? 0)} XLM`}
+        <div className="bal-amount">
+          {props.loading && props.balance === null ? "…" : props.hideBalance ? "••••••" : <>{fmt(props.balance ?? 0)} <small>XLM</small></>}
         </div>
-        <p className="mono small balance-addr">
-          {shortAddr(session.publicKey)} ·{" "}
-          <button
-            className="addr-copy"
-            onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(session.publicKey);
-                props.showToast("Address copied.");
-              } catch {
-                props.showToast("Copy failed.");
-              }
-            }}
-          >
-            Copy address
-          </button>{" "}
-          · <a href={EXPLORER_ACCOUNT(session.publicKey)} target="_blank" rel="noreferrer">View on explorer</a>
-        </p>
-        <div className="balance-actions">
-          <button className="btn btn-dark" onClick={props.onSend}>Send</button>
-          <button className="btn btn-light" onClick={props.onReceive}>Receive</button>
-          <button className="btn btn-light" onClick={props.goPayouts}>Payout pool</button>
-          <button className="btn btn-light" onClick={props.goGetPaid}>Get Paid</button>
+        <div className="bal-row">
+          <span className="shield-pill"><Icon name="shield" size={13} /> Stellar testnet</span>
+          <span className="bal-addr">{shortAddr(props.session.publicKey)} ·{" "}
+            <button onClick={() => copyText(props.session.publicKey, props.showToast, "Address")}>Copy</button>
+          </span>
+        </div>
+      </div></div>
+
+      <div className="d-wrap w-actions">
+        <div className="actions">
+          <button className="action" onClick={() => props.openSheet("send")}><span className="circ"><Icon name="send" /></span>Send</button>
+          <button className="action" onClick={() => props.openSheet("receive")}><span className="circ"><Icon name="receive" /></span>Receive</button>
+          <button className="action" onClick={() => props.go("swap")}><span className="circ"><Icon name="swap" /></span>Swap</button>
+          <button className="action hot" onClick={() => props.go("getpaid")}><span className="circ"><Icon name="qr" /></span>Get Paid</button>
+        </div>
+        <div className="quick-row">
+          <button className="quick-chip" onClick={() => props.openSheet("discover")}>Browse</button>
+          <a className="quick-chip" style={{ textDecoration: "none", color: "inherit" }}
+            href={EXPLORER_ACCOUNT(props.session.publicKey)} target="_blank" rel="noreferrer">Explorer</a>
+          <a className="quick-chip" style={{ textDecoration: "none", color: "inherit" }}
+            href="https://friendbot.stellar.org" target="_blank" rel="noreferrer">Friendbot</a>
+          <button className="quick-chip" onClick={() => props.go("shield")}>Receipts</button>
         </div>
       </div>
 
-      <button className="banner-card" onClick={props.goShield}>
-        <div>
-          <b>Shield status</b>
-          <p>Classic payments are public. See your privacy hygiene and the private pool roadmap.</p>
+      <div className="d-wrap w-pro"><div className="pro-only">
+        <div className="list-head"><h2>Browse Stellar</h2><button onClick={() => props.openSheet("discover")}>See all</button></div>
+        <div className="watch-grid">
+          {BROWSE.slice(0, 3).map((b) => (
+            <a className="watch-card" key={b.name} href={b.url} target="_blank" rel="noreferrer">
+              <b>{b.name}</b><span>{b.sub}</span>
+            </a>
+          ))}
         </div>
-        <span className="banner-arrow">→</span>
-      </button>
+        <div className="list-head"><h2>Discover</h2><button onClick={() => props.openSheet("discover")}>See all</button></div>
+        <div className="tokens">
+          {BROWSE.slice(3, 6).map((b) => (
+            <a className="token" key={b.name} href={b.url} target="_blank" rel="noreferrer" style={{ textDecoration: "none", color: "inherit" }}>
+              <span className="coin-badge" style={{ background: "#0f0f0f", color: "#fdda24" }}><Icon name="globe" size={19} /></span>
+              <span className="t-name"><b>{b.name}</b><span>{b.sub}</span></span>
+              <span className="t-val"><span>Open</span></span>
+            </a>
+          ))}
+        </div>
+      </div></div>
 
-      <section className="card">
-        <div className="card-head">
-          <h3>Recent activity</h3>
-          <span className="muted small">From Horizon testnet</span>
-        </div>
-        {activity.length === 0 ? (
-          <p className="muted">No payments yet. Receive test XLM or run a payout pool to see activity here.</p>
-        ) : (
-          <ul className="activity-list">
-            {activity.map((a) => (
-              <li key={a.id}>
-                <span className={a.incoming ? "act-icon in" : "act-icon out"}>{a.incoming ? "↓" : "↑"}</span>
-                <div className="act-main">
-                  <b>{a.incoming ? "Received" : "Sent"} {fmt(a.amount ?? 0)} {a.asset}</b>
-                  <span className="muted small">
-                    {a.incoming ? `From ${shortAddr(a.from ?? "")}` : `To ${shortAddr(a.to ?? "")}`} ·{" "}
-                    {new Date(a.createdAt).toLocaleString()}
-                  </span>
-                </div>
-                <a className="small" href={EXPLORER_TX(a.txHash)} target="_blank" rel="noreferrer">Tx</a>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section className="card">
-        <div className="card-head">
-          <h3>Account</h3>
-          <span className="chip">{session.kind === "demo" ? "Demo account" : "Freighter wallet"}</span>
-        </div>
-        <p className="mono small addr-box">{session.publicKey}</p>
-        <p className="muted small">
-          {session.kind === "demo"
-            ? "Testnet demo account. Its secret is stored only in this browser. Never send real funds to it. Signing out clears it from this browser."
-            : "Connected with Freighter on Stellar testnet. Signing out only disconnects this app."}
-        </p>
-        <div className="row-actions">
-          <a className="btn btn-light btn-sm" href={EXPLORER_ACCOUNT(session.publicKey)} target="_blank" rel="noreferrer">
-            Explorer
-          </a>
-          <button className="btn btn-dark btn-sm" onClick={props.signOut}>
-            {session.kind === "demo" ? "Sign out and reset" : "Disconnect"}
+      <div className="d-wrap w-tokens">
+        <div className="list-head"><h2>Your tokens</h2><button onClick={() => props.go("swap")}>Swap</button></div>
+        <div className="tokens">
+          <button className="token" onClick={() => props.go("swap")}>
+            <span className="coin-badge" style={{ background: "#0f0f0f", color: "#fdda24" }}>*</span>
+            <span className="t-name"><b>XLM</b><span>Stellar Lumens · testnet</span></span>
+            <span className="t-val"><b>{fmt(props.balance ?? 0)}</b><span>held</span></span>
           </button>
+          <button className="token" onClick={() => props.go("swap")}>
+            <span className="coin-badge" style={{ background: "#2775ca" }}>$</span>
+            <span className="t-name"><b>USDC</b><span>{usdc ? "Held on testnet" : "Not held · no trustline"}</span></span>
+            <span className="t-val"><b>{usdc ? fmt(usdc.balance) : "0.00"}</b><span>{usdc ? "held" : "not held"}</span></span>
+          </button>
+          {others.map((b) => (
+            <div className="token" key={b.code + (b.issuer ?? "")}>
+              <span className="coin-badge" style={{ background: "#5f5f55" }}>{b.code.slice(0, 1)}</span>
+              <span className="t-name"><b>{b.code}</b><span>{shortAddr(b.issuer ?? "")}</span></span>
+              <span className="t-val"><b>{fmt(b.balance)}</b><span>held</span></span>
+            </div>
+          ))}
         </div>
-      </section>
-    </div>
-  );
-}
+      </div>
 
-function Sheet({ title, close, children }: { title: string; close: () => void; children: React.ReactNode }) {
-  return (
-    <div className="sheet-backdrop" onClick={close}>
-      <div className="sheet" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={title}>
-        <div className="sheet-head">
-          <h3>{title}</h3>
-          <button className="icon-btn" onClick={close} aria-label="Close">✕</button>
-        </div>
-        {children}
+      <div className="d-wrap w-banner">
+        <button className="banner" onClick={() => props.go("payouts")}>
+          <span className="b-ic"><Icon name="users" size={21} /></span>
+          <span><b>Payout pools</b><p>Pay the whole team in one transaction</p></span>
+          <span className="chev"><Icon name="chev" size={18} /></span>
+        </button>
+      </div>
+
+      <div className="d-wrap w-activity">
+        <div className="list-head" style={{ marginTop: 6 }}><h2>Recent activity</h2>
+          <a href={EXPLORER_ACCOUNT(props.session.publicKey)} target="_blank" rel="noreferrer">Explorer</a></div>
+        <div className="activity"><ActivityRows items={props.activity} /></div>
       </div>
     </div>
   );
 }
 
 function SendSheet(props: {
-  session: Session;
-  prefill: { to: string; amount: string; memo: string };
-  balance: string | null;
-  close: () => void;
-  showToast: (m: string) => void;
-  refresh: () => void;
+  session: Session; prefill: { to: string; amount: string; memo: string };
+  balance: string | null; close: () => void; refresh: () => void;
 }) {
   const [to, setTo] = useState(props.prefill.to);
   const [amount, setAmount] = useState(props.prefill.amount);
@@ -545,119 +563,116 @@ function SendSheet(props: {
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [txHash, setTxHash] = useState("");
-
-  const validTo = isValidAddress(to);
-  const validAmount = Number(amount) > 0;
-  const canSend = !!props.session.secret || props.session.kind === "freighter";
+  const valid = isValidAddress(to) && Number(amount) > 0;
 
   async function send() {
-    if (!canSend) return;
-    setError("");
-    setStatus("Preparing transaction...");
+    setError(""); setStatus("Preparing…");
     try {
       const res = await submitPayments({
         secret: props.session.secret,
         freighterAddress: props.session.kind === "freighter" ? props.session.publicKey : undefined,
         legs: [{ destination: to.trim(), amount: String(Number(amount)) }],
-        memo: memo || undefined,
-        onStatus: setStatus,
+        memo: memo || undefined, onStatus: setStatus,
       });
-      setTxHash(res.hash);
-      setStep("done");
-      props.refresh();
-    } catch (e: any) {
-      setError(e?.message ?? "Send failed.");
-      setStatus("");
-    }
+      setTxHash(res.hash); setStep("done"); props.refresh();
+    } catch (e: any) { setError(e?.message ?? "Send failed."); setStatus(""); }
   }
-
   return (
-    <Sheet title="Send test XLM" close={props.close}>
-      {props.session.kind === "freighter" && (
-        <p className="privacy-note">You will approve this send in Freighter. Keep the wallet on Testnet.</p>
-      )}
-      {step === "form" && (
-        <>
-          <label className="field">
-            <span>Recipient address</span>
-            <input value={to} onChange={(e) => setTo(e.target.value)} placeholder="G..." className="mono" />
-            {to && !validTo && <small className="field-error">That is not a valid Stellar address.</small>}
-          </label>
-          <label className="field">
-            <span>Amount (XLM)</span>
-            <input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="10" />
-            <small className="muted">Balance: {fmt(props.balance ?? 0)} test XLM. New addresses need at least 1 XLM to activate.</small>
-          </label>
-          <label className="field">
-            <span>Memo (optional)</span>
-            <input value={memo} onChange={(e) => setMemo(e.target.value)} maxLength={28} placeholder="What is this for?" />
-          </label>
-          <p className="privacy-note">
-            Heads up: classic Stellar payments are public. Anyone can see the
-            amount and both addresses on the explorer.
-          </p>
-          <button className="btn btn-yellow btn-block btn-lg" disabled={!validTo || !validAmount || !canSend} onClick={() => setStep("confirm")}>
-            Review send
-          </button>
-        </>
-      )}
-      {step === "confirm" && (
-        <>
-          <div className="review-box">
-            <div><span>You send</span><b>{fmt(amount)} XLM</b></div>
-            <div><span>To</span><b className="mono small">{shortAddr(to)}</b></div>
-            {memo && <div><span>Memo</span><b>{memo}</b></div>}
-            <div><span>Network</span><b>Stellar testnet</b></div>
-          </div>
-          {status && <p className="status-line">{status}</p>}
-          {error && <p className="error-box">{error}</p>}
-          <button className="btn btn-yellow btn-block btn-lg" onClick={send} disabled={!!status}>
-            {status ? "Sending..." : "Confirm and send"}
-          </button>
-          <button className="btn btn-ghost btn-block" onClick={() => setStep("form")} disabled={!!status}>Back</button>
-        </>
-      )}
-      {step === "done" && (
-        <div className="success-box">
-          <div className="success-tick">✓</div>
-          <h4>Sent {fmt(amount)} XLM</h4>
-          <p className="muted small">Confirmed on Stellar testnet.</p>
-          <p className="mono small">{txHash}</p>
-          <a className="btn btn-dark btn-block" href={EXPLORER_TX(txHash)} target="_blank" rel="noreferrer">
-            View transaction
-          </a>
-          <button className="btn btn-ghost btn-block" onClick={props.close}>Done</button>
+    <Sheet title="Send test XLM" sub="Public on the explorer." close={props.close}>
+      {step === "form" && <>
+        <div className="field"><label>Recipient</label>
+          <input className="input mono" value={to} onChange={(e) => setTo(e.target.value)} placeholder="G…" />
+          {to && !isValidAddress(to) && <small className="field-error">Not a valid Stellar address.</small>}
         </div>
-      )}
+        <div className="field"><label>Amount (XLM)</label>
+          <input className="input" value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="10" />
+          <small>Balance {fmt(props.balance ?? 0)} · New address needs 1+ XLM.</small>
+        </div>
+        <div className="field"><label>Memo (optional)</label>
+          <input className="input" value={memo} onChange={(e) => setMemo(e.target.value)} maxLength={28} placeholder="What is this for?" />
+        </div>
+        {props.session.kind === "freighter" && <p className="note-line"><Icon name="shield" />Approve in Freighter. Keep it on Testnet.</p>}
+        <button className="cta-full" disabled={!valid} onClick={() => setStep("confirm")}>Review send</button>
+      </>}
+      {step === "confirm" && <>
+        <div className="kv"><span>You send</span><b>{fmt(amount)} XLM</b></div>
+        <div className="kv"><span>To</span><b className="mono">{shortAddr(to)}</b></div>
+        {memo && <div className="kv"><span>Memo</span><b>{memo}</b></div>}
+        <div className="kv"><span>Network</span><b>Stellar testnet</b></div>
+        {status && <p className="note-line"><Icon name="refresh" />{status}</p>}
+        {error && <p className="error-box">{error}</p>}
+        <button className="cta-full" onClick={send} disabled={!!status}>{status ? "Sending…" : "Confirm and send"}</button>
+        <button className="cta-soft" onClick={() => setStep("form")} disabled={!!status}>Back</button>
+      </>}
+      {step === "done" && <div className="center">
+        <div className="success-ic"><Icon name="check" size={34} /></div>
+        <h3 style={{ fontSize: 21, fontWeight: 800 }}>Sent {fmt(amount)} XLM</h3>
+        <p className="sheet-sub" style={{ margin: "6px 0 0" }}>Confirmed on testnet.</p>
+        <p className="mono small" style={{ marginTop: 8 }}>{txHash}</p>
+        <a className="cta-full" href={EXPLORER_TX(txHash)} target="_blank" rel="noreferrer">View transaction</a>
+        <button className="cta-soft" onClick={props.close}>Done</button>
+      </div>}
     </Sheet>
   );
 }
 
-function ReceiveSheet(props: { session: Session; close: () => void; showToast: (m: string) => void }) {
-  const addr = props.session.publicKey;
-  const link = `${window.location.origin}${window.location.pathname}?pay=${addr}`;
-  async function copy(text: string, label: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      props.showToast(`${label} copied.`);
-    } catch {
-      props.showToast("Copy failed. Long press to copy manually.");
-    }
-  }
+function ReceiveSheet({ session, close, showToast }: {
+  session: Session; close: () => void; showToast: (m: string) => void;
+}) {
+  const link = `${window.location.origin}${window.location.pathname}?pay=${session.publicKey}`;
   return (
-    <Sheet title="Receive test XLM" close={props.close}>
-      <div className="receive-center">
-        <Qr value={link} size={190} />
-        <p className="muted small">Scan to open a ready to pay screen.</p>
-        <p className="mono addr-box">{addr}</p>
-        <button className="btn btn-yellow btn-block" onClick={() => copy(addr, "Address")}>Copy address</button>
-        <button className="btn btn-dark btn-block" onClick={() => copy(link, "Payment link")}>Copy payment link</button>
+    <Sheet title="Receive" sub="Scan or share your link." close={close}>
+      <Qr value={link} />
+      <div className="handle-big">{shortAddr(session.publicKey)}</div>
+      <div className="handle-sub">Stellar testnet</div>
+      <p className="addr-box mono" style={{ marginTop: 12 }}>{session.publicKey}</p>
+      <div className="btn-row">
+        <button className="btn-grad" onClick={() => copyText(session.publicKey, showToast, "Address")}><Icon name="copy" size={17} />Copy address</button>
+        <button className="btn-soft" onClick={() => copyText(link, showToast, "Payment link")}>Copy link</button>
       </div>
     </Sheet>
   );
 }
 
-function GetPaid(props: { session: Session; showToast: (m: string) => void; activity: ActivityItem[] }) {
+function DiscoverSheet({ close }: { close: () => void }) {
+  return (
+    <Sheet title="Browse Stellar" sub="Real links. Opens in a new tab." close={close}>
+      <div className="list-card">
+        {BROWSE.map((b) => (
+          <a className="row-btn" key={b.name} href={b.url} target="_blank" rel="noreferrer">
+            <span className="act-ic"><Icon name="globe" size={17} /></span>
+            <span><b>{b.name}</b><span>{b.sub}</span></span>
+            <span className="end"><Icon name="chev" size={17} /></span>
+          </a>
+        ))}
+      </div>
+    </Sheet>
+  );
+}
+
+function ProfileSheet({ session, close, signOut, showToast }: {
+  session: Session; close: () => void; signOut: () => void; showToast: (m: string) => void;
+}) {
+  return (
+    <Sheet title="Profile" sub={session.kind === "demo" ? "Demo account · testnet" : "Freighter · testnet"} close={close}>
+      <p className="addr-box mono">{session.publicKey}</p>
+      <p className="note-line"><Icon name="shield" />
+        {session.kind === "demo"
+          ? "Secret stays in this browser. Never send real funds here."
+          : "Signing out only disconnects this app."}
+      </p>
+      <div className="btn-row">
+        <button className="btn-grad" onClick={() => copyText(session.publicKey, showToast, "Address")}>Copy address</button>
+        <a className="btn-soft" href={EXPLORER_ACCOUNT(session.publicKey)} target="_blank" rel="noreferrer">Explorer</a>
+      </div>
+      <button className="cta-soft" onClick={signOut}>{session.kind === "demo" ? "Sign out and reset" : "Disconnect"}</button>
+    </Sheet>
+  );
+}
+
+function GetPaid(props: {
+  active: boolean; session: Session; activity: ActivityItem[]; showToast: (m: string) => void;
+}) {
   const [invoices, setInvoices] = useState<Invoice[]>(() => load(LS_INVOICES, []));
   const [title, setTitle] = useState("");
   const [amount, setAmount] = useState("");
@@ -668,180 +683,97 @@ function GetPaid(props: { session: Session; showToast: (m: string) => void; acti
   function createInvoice() {
     if (!title.trim() || !(Number(amount) > 0)) return;
     const inv: Invoice = {
-      id: String(Date.now()),
-      title: title.trim(),
-      amount: String(Number(amount)),
-      memo: title.trim().slice(0, 28),
-      createdAt: new Date().toISOString(),
+      id: String(Date.now()), title: title.trim(), amount: String(Number(amount)),
+      memo: title.trim().slice(0, 28), createdAt: new Date().toISOString(),
     };
     const next = [inv, ...invoices];
-    setInvoices(next);
-    save(LS_INVOICES, next);
-    setTitle("");
-    setAmount("");
-    props.showToast("Invoice link created.");
+    setInvoices(next); save(LS_INVOICES, next); setTitle(""); setAmount("");
+    props.showToast("Invoice link created");
   }
-
-  function invoiceLink(inv: Invoice) {
-    return `${baseLink}&amount=${inv.amount}&memo=${encodeURIComponent(inv.memo)}`;
-  }
-
-  async function copy(text: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      props.showToast("Link copied.");
-    } catch {
-      props.showToast("Copy failed.");
-    }
-  }
+  const invLink = (inv: Invoice) => `${baseLink}&amount=${inv.amount}&memo=${encodeURIComponent(inv.memo)}`;
 
   return (
-    <div className="page two-col">
-      <section className="card receive-center">
-        <h3>Your payment QR</h3>
-        <Qr value={baseLink} size={180} />
-        <p className="mono small addr-box">{addr}</p>
-        <button className="btn btn-yellow btn-block" onClick={() => copy(baseLink)}>Copy payment link</button>
-        <p className="muted small">Anyone with the link lands on a send screen with your address filled in.</p>
-      </section>
-
-      <div className="col-stack">
-        <section className="card">
-          <h3>Create an invoice</h3>
-          <label className="field">
-            <span>What is it for?</span>
-            <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Clip pack, week 1" />
-          </label>
-          <label className="field">
-            <span>Amount (XLM)</span>
-            <input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="25" />
-          </label>
-          <p className="muted small">
-            The title becomes the payment memo. Stellar text memos hold 28
-            characters, so longer titles are shortened in the memo.
-          </p>
-          <button className="btn btn-dark btn-block" onClick={createInvoice} disabled={!title.trim() || !(Number(amount) > 0)}>
-            Create invoice link
-          </button>
-        </section>
-
-        <section className="card">
-          <h3>Your invoices</h3>
-          {invoices.length === 0 ? (
-            <p className="muted">No invoices yet. Create one above and share the link.</p>
-          ) : (
-            <ul className="simple-list">
-              {invoices.map((inv) => (
-                <li key={inv.id}>
-                  <div>
-                    <b>{inv.title}</b>
-                    <span className="muted small block">{fmt(inv.amount)} XLM · {new Date(inv.createdAt).toLocaleDateString()}</span>
-                  </div>
-                  <div className="row-actions">
-                    <button className="btn btn-light btn-sm" onClick={() => copy(invoiceLink(inv))}>Copy link</button>
-                    <button
-                      className="btn btn-light btn-sm"
-                      onClick={() =>
-                        copy(`Please pay ${fmt(inv.amount)} XLM for ${inv.title} on Stellar testnet: ${invoiceLink(inv)}`)
-                      }
-                    >
-                      Copy request
-                    </button>
-                    <button
-                      className="icon-btn"
-                      aria-label="Delete invoice"
-                      onClick={() => {
-                        const next = invoices.filter((x) => x.id !== inv.id);
-                        setInvoices(next);
-                        save(LS_INVOICES, next);
-                      }}
-                    >
-                      ✕
-                    </button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        <section className="card">
-          <h3>Recent incoming</h3>
-          {incoming.length === 0 ? (
-            <p className="muted">Nothing received yet on this account.</p>
-          ) : (
-            <ul className="simple-list">
-              {incoming.slice(0, 6).map((a) => (
-                <li key={a.id}>
-                  <div>
-                    <b>+{fmt(a.amount ?? 0)} {a.asset}</b>
-                    <span className="muted small block">From {shortAddr(a.from ?? "")}</span>
-                  </div>
-                  <a className="small" href={EXPLORER_TX(a.txHash)} target="_blank" rel="noreferrer">Tx</a>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+    <div className={props.active ? "panel active" : "panel"} data-panel="getpaid">
+      <div className="sub-head"><div><h2>Get Paid</h2><p>Share your QR or link.</p></div></div>
+      <div className="d-wrap w-gp-main"><div className="card">
+        <Qr value={baseLink} />
+        <div className="handle-big">{shortAddr(addr)}</div>
+        <div className="handle-sub">Stellar testnet</div>
+        <div className="btn-row">
+          <button className="btn-grad" onClick={() => copyText(baseLink, props.showToast, "Payment link")}>
+            <Icon name="copy" size={17} />Copy link</button>
+          <button className="btn-soft" onClick={() => copyText(addr, props.showToast, "Address")}>Copy address</button>
+        </div>
+      </div></div>
+      <div className="d-wrap w-gp-side">
+        <div className="card">
+          <h3>New invoice</h3>
+          <div className="field"><label>For</label>
+            <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Clip pack, week 1" /></div>
+          <div className="field"><label>Amount (XLM)</label>
+            <input className="input" value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="25" /></div>
+          <button className="cta-full" onClick={createInvoice} disabled={!title.trim() || !(Number(amount) > 0)}>
+            Create invoice link</button>
+        </div>
+        <div className="list-head"><h2>Invoices</h2></div>
+        <div className="activity">
+          {invoices.length === 0 ? <div className="empty">No invoices yet.</div> : invoices.map((inv) => (
+            <div className="act-row" key={inv.id}>
+              <span className="act-ic"><Icon name="doc" size={17} /></span>
+              <span className="act-main"><b>{inv.title}</b>
+                <span>{fmt(inv.amount)} XLM · {new Date(inv.createdAt).toLocaleDateString()}</span></span>
+              <button className="quick-chip" onClick={() => copyText(invLink(inv), props.showToast, "Link")}>Copy</button>
+              <button className="x-btn" aria-label="Delete invoice" onClick={() => {
+                const next = invoices.filter((x) => x.id !== inv.id);
+                setInvoices(next); save(LS_INVOICES, next);
+              }}><Icon name="x" size={15} /></button>
+            </div>
+          ))}
+        </div>
+        <div className="list-head"><h2>Recent incoming</h2></div>
+        <div className="activity"><ActivityRows items={incoming} /></div>
       </div>
     </div>
   );
 }
 
 function Payouts(props: {
-  session: Session;
-  balance: string | null;
-  showToast: (m: string) => void;
-  refresh: () => void;
+  active: boolean; session: Session; balance: string | null;
+  showToast: (m: string) => void; refresh: () => void;
 }) {
   const [pools, setPools] = useState<Pool[]>(() => load(LS_POOLS, []));
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [total, setTotal] = useState("50");
   const [recipients, setRecipients] = useState<Recipient[]>([
-    { name: "", address: "", pct: 50 },
-    { name: "", address: "", pct: 30 },
-    { name: "", address: "", pct: 20 },
+    { name: "", address: "", pct: 50 }, { name: "", address: "", pct: 30 }, { name: "", address: "", pct: 20 },
   ]);
   const [running, setRunning] = useState("");
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
-  const [donePool, setDonePool] = useState<{ pool: Pool; hash: string; ledger?: number; hideAmount: boolean } | null>(null);
+  const [done, setDone] = useState<{ pool: Pool; hash: string; ledger?: number; hide: boolean } | null>(null);
 
   const pctSum = recipients.reduce((s, r) => s + (Number(r.pct) || 0), 0);
-  const formValid =
-    name.trim().length > 0 &&
-    Number(total) > 0 &&
-    pctSum === 100 &&
+  const formValid = name.trim().length > 0 && Number(total) > 0 && pctSum === 100 &&
     recipients.every((r) => isValidAddress(r.address));
 
-  function persist(next: Pool[]) {
-    setPools(next);
-    save(LS_POOLS, next);
-  }
-
+  function persist(next: Pool[]) { setPools(next); save(LS_POOLS, next); }
   function createPool() {
     if (!formValid) return;
     const pool: Pool = {
-      id: String(Date.now()),
-      name: name.trim(),
-      total: String(Number(total)),
-      recipients: recipients.map((r) => ({ ...r, address: r.address.trim(), name: r.name.trim() || shortAddr(r.address) })),
+      id: String(Date.now()), name: name.trim(), total: String(Number(total)),
+      recipients: recipients.map((r) => ({
+        ...r, address: r.address.trim(), name: r.name.trim() || shortAddr(r.address),
+      })),
     };
-    persist([pool, ...pools]);
-    setCreating(false);
-    setName("");
-    props.showToast("Payout pool created.");
+    persist([pool, ...pools]); setCreating(false); setName("");
+    props.showToast("Pool saved");
   }
-
   async function runPool(pool: Pool) {
     if (props.balance !== null && Number(pool.total) > Number(props.balance)) {
-      setError(`This pool needs ${fmt(pool.total)} XLM but your balance is ${fmt(props.balance)} test XLM.`);
-      return;
+      setError(`Needs ${fmt(pool.total)} XLM. Balance is ${fmt(props.balance)}.`); return;
     }
-    setRunning(pool.id);
-    setError("");
-    setStatus("Building one transaction for the whole team...");
+    setRunning(pool.id); setError(""); setStatus("Building one transaction…");
     try {
       const legs = pool.recipients.map((r) => ({
         destination: r.address,
@@ -850,355 +782,311 @@ function Payouts(props: {
       const res = await submitPayments({
         secret: props.session.secret,
         freighterAddress: props.session.kind === "freighter" ? props.session.publicKey : undefined,
-        legs,
-        memo: pool.name.slice(0, 28),
-        onStatus: setStatus,
+        legs, memo: pool.name.slice(0, 28), onStatus: setStatus,
       });
-      const updated = pools.map((p) => (p.id === pool.id ? { ...p, lastTx: res.hash } : p));
-      persist(updated);
-      setDonePool({ pool, hash: res.hash, ledger: res.ledger, hideAmount: false });
+      persist(pools.map((p) => (p.id === pool.id ? { ...p, lastTx: res.hash } : p)));
+      setDone({ pool, hash: res.hash, ledger: res.ledger, hide: false });
       props.refresh();
-    } catch (e: any) {
-      setError(e?.message ?? "Payout failed. No funds moved.");
-    } finally {
-      setRunning("");
-      setStatus("");
-    }
+    } catch (e: any) { setError(e?.message ?? "Payout failed. No funds moved."); }
+    finally { setRunning(""); setStatus(""); }
   }
+  const setRec = (i: number, patch: Partial<Recipient>) =>
+    setRecipients(recipients.map((x, j) => (j === i ? { ...x, ...patch } : x)));
 
   return (
-    <div className="page">
-      <div className="page-head">
-        <div>
-          <h2>Payout pools</h2>
-          <p className="muted">
-            One transaction pays the whole team their split. All or nothing.
-            New recipient addresses are activated in the same transaction when
-            their split is at least 1 XLM.
-          </p>
-        </div>
-        <button className="btn btn-yellow" onClick={() => setCreating(!creating)}>
-          {creating ? "Close" : "New pool"}
-        </button>
+    <div className={props.active ? "panel active" : "panel"} data-panel="payouts">
+      <div className="sub-head">
+        <div><h2>Payouts</h2><p>Pay the whole team in one transaction.</p></div>
+        <button className="quick-chip head-btn" onClick={() => setCreating(!creating)}>
+          {creating ? "Close" : "+ New pool"}</button>
       </div>
-
-      {error && <p className="error-box">{error}</p>}
+      {error && <p className="error-box" style={{ margin: "12px 16px 0" }}>{error}</p>}
       {status && <p className="status-line">{status}</p>}
 
-      {creating && (
-        <section className="card">
-          <h3>Create a payout pool</h3>
-          <label className="field">
-            <span>Pool name</span>
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Clip team, week 1" />
-          </label>
-          <label className="field">
-            <span>Total to pay out (XLM)</span>
-            <input value={total} onChange={(e) => setTotal(e.target.value)} inputMode="decimal" />
-            <small className="muted">Balance: {fmt(props.balance ?? 0)} test XLM</small>
-          </label>
-          {recipients.map((r, i) => (
-            <div className="recipient-row" key={i}>
-              <input
-                placeholder="Name"
-                value={r.name}
-                onChange={(e) => setRecipients(recipients.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))}
-              />
-              <input
-                placeholder="Stellar address (G...)"
-                className="mono"
-                value={r.address}
-                onChange={(e) => setRecipients(recipients.map((x, j) => (j === i ? { ...x, address: e.target.value } : x)))}
-              />
-              <div className="pct-box">
-                <input
-                  type="number"
-                  min={1}
-                  max={100}
-                  value={r.pct}
-                  onChange={(e) => setRecipients(recipients.map((x, j) => (j === i ? { ...x, pct: Number(e.target.value) } : x)))}
-                />
-                <span>%</span>
-              </div>
-              <span className="muted small">= {fmt((Number(total) * (r.pct || 0)) / 100)} XLM</span>
-              {recipients.length > 1 && (
-                <button className="icon-btn" aria-label="Remove recipient" onClick={() => setRecipients(recipients.filter((_, j) => j !== i))}>✕</button>
-              )}
-            </div>
-          ))}
-          <div className="row-between">
-            <button
-              className="btn btn-light btn-sm"
-              onClick={() => setRecipients([...recipients, { name: "", address: "", pct: 0 }])}
-            >
-              Add recipient
-            </button>
-            <span className={pctSum === 100 ? "muted small" : "field-error small"}>
-              Splits add up to {pctSum}%{pctSum !== 100 ? " (must be 100%)" : ""}
+      <div className="d-wrap w-pay-main">
+        {pools.length === 0 && !creating && (
+          <div className="card center">
+            <h3>No pools yet</h3>
+            <p className="muted small" style={{ marginTop: 4 }}>Set splits once. Pay everyone in one tap.</p>
+            <button className="cta-full" onClick={() => setCreating(true)}>Create your first pool</button>
+          </div>
+        )}
+        {pools.map((pool) => (
+          <div className="pool" key={pool.id}>
+            <span className="pool-top">
+              <span className="act-ic"><Icon name="users" size={17} /></span>
+              <span><b>{pool.name}</b><br /><span className="p-sub">{pool.recipients.length} people</span></span>
+              <span className="p-amt"><b>{fmt(pool.total)} XLM</b><br /><span className="p-sub">pool</span></span>
             </span>
-          </div>
-          <button className="btn btn-yellow btn-block btn-lg" disabled={!formValid} onClick={createPool}>
-            Save pool
-          </button>
-        </section>
-      )}
-
-      {pools.length === 0 && !creating ? (
-        <section className="card center">
-          <h3>No payout pools yet</h3>
-          <p className="muted">Create a pool for your clip team, editors or mods. Set the splits once, then pay everyone in one tap.</p>
-          <button className="btn btn-yellow" onClick={() => setCreating(true)}>Create your first pool</button>
-        </section>
-      ) : (
-        <div className="pool-grid">
-          {pools.map((pool) => (
-            <section className="card pool-card" key={pool.id}>
-              <div className="card-head">
-                <h3>{pool.name}</h3>
-                <span className="chip">{fmt(pool.total)} XLM</span>
-              </div>
-              <ul className="split-list">
-                {pool.recipients.map((r, i) => (
-                  <li key={i}>
-                    <span>{r.name} <span className="muted mono small">{shortAddr(r.address)}</span></span>
-                    <b>{r.pct}% · {fmt((Number(pool.total) * r.pct) / 100)}</b>
-                  </li>
-                ))}
-              </ul>
-              <div className="split-bar">
-                {pool.recipients.map((r, i) => (
-                  <span key={i} style={{ width: `${r.pct}%`, opacity: 1 - i * 0.18 }} />
-                ))}
-              </div>
-              {pool.lastTx && (
-                <p className="small muted">
-                  Last payout: <a href={EXPLORER_TX(pool.lastTx)} target="_blank" rel="noreferrer">view transaction</a>
-                </p>
-              )}
-              <button
-                className="btn btn-yellow btn-block btn-lg"
-                disabled={running === pool.id}
-                onClick={() => runPool(pool)}
-              >
-                {running === pool.id ? "Paying the team..." : `Run payout · ${fmt(pool.total)} XLM`}
+            <span className="bar">
+              {pool.recipients.map((r, i) => (
+                <i key={i} style={{ width: `${r.pct}%`, opacity: 1 - i * 0.18 }} />
+              ))}
+            </span>
+            <span className="pool-meta">
+              <span>{pool.recipients.map((r) => `${r.name} ${r.pct}%`).join(" · ")}</span>
+              {pool.lastTx && <a href={EXPLORER_TX(pool.lastTx)} target="_blank" rel="noreferrer">Last tx</a>}
+            </span>
+            <div className="pool-actions">
+              <button className="btn-grad" disabled={running === pool.id} onClick={() => runPool(pool)}>
+                <Icon name="send" size={17} />{running === pool.id ? "Paying…" : `Run payout · ${fmt(pool.total)} XLM`}
               </button>
-              <button
-                className="link-btn"
-                onClick={() => persist(pools.filter((p) => p.id !== pool.id))}
-              >
-                Delete pool
-              </button>
-            </section>
-          ))}
-        </div>
-      )}
-
-      {donePool && (
-        <Sheet title="Payout complete" close={() => setDonePool(null)}>
-          <div className="share-card">
-            <p className="share-eyebrow">Shielded payout</p>
-            <h4>{donePool.pool.name}</h4>
-            <div className="share-amount">
-              {donePool.hideAmount ? "Team paid ✓" : `${fmt(donePool.pool.total)} XLM paid`}
+              <button className="link-btn" onClick={() => persist(pools.filter((p) => p.id !== pool.id))}>Delete pool</button>
             </div>
-            <p>{donePool.pool.recipients.length} people paid in one Stellar transaction.</p>
-            <p className="mono small">{donePool.hash}</p>
-            {donePool.ledger ? <p className="small">Ledger {donePool.ledger}</p> : null}
           </div>
-          <label className="toggle-row">
-            <span>Hide amount on share card</span>
-            <input
-              type="checkbox"
-              checked={donePool.hideAmount}
-              onChange={(e) => setDonePool({ ...donePool, hideAmount: e.target.checked })}
-            />
-          </label>
-          <a className="btn btn-dark btn-block" href={EXPLORER_TX(donePool.hash)} target="_blank" rel="noreferrer">
-            View transaction on explorer
-          </a>
-          <button
-            className="btn btn-light btn-block"
-            onClick={async () => {
-              const text = donePool.hideAmount
-                ? `Team paid with Shielded on Stellar. Proof: ${EXPLORER_TX(donePool.hash)}`
-                : `${fmt(donePool.pool.total)} XLM paid to ${donePool.pool.recipients.length} people in one transaction with Shielded on Stellar. Proof: ${EXPLORER_TX(donePool.hash)}`;
-              try {
-                await navigator.clipboard.writeText(text);
-                props.showToast("Share text copied.");
-              } catch {
-                props.showToast("Copy failed.");
-              }
-            }}
-          >
-            Copy share text
-          </button>
+        ))}
+      </div>
+
+      <div className="d-wrap w-pay-side">
+        {creating ? (
+          <div className="card">
+            <h3>New pool</h3>
+            <div className="field"><label>Pool name</label>
+              <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Clip team, week 1" /></div>
+            <div className="field"><label>Total (XLM)</label>
+              <input className="input" value={total} onChange={(e) => setTotal(e.target.value)} inputMode="decimal" />
+              <small>Balance {fmt(props.balance ?? 0)} test XLM</small></div>
+            {recipients.map((r, i) => (
+              <div className="recipient-row" key={i}>
+                <input className="input" placeholder="Name" value={r.name}
+                  onChange={(e) => setRec(i, { name: e.target.value })} />
+                <span className="pct-box">
+                  <input type="number" min={1} max={100} value={r.pct}
+                    onChange={(e) => setRec(i, { pct: Number(e.target.value) })} /><span>%</span>
+                </span>
+                <span className="muted small">{fmt((Number(total) * (r.pct || 0)) / 100)}</span>
+                {recipients.length > 1
+                  ? <button className="x-btn" aria-label="Remove recipient"
+                      onClick={() => setRecipients(recipients.filter((_, j) => j !== i))}><Icon name="x" size={15} /></button>
+                  : <span />}
+                <input className="input mono addr-in" placeholder="Stellar address (G…)" value={r.address}
+                  onChange={(e) => setRec(i, { address: e.target.value })} />
+              </div>
+            ))}
+            <div className="row-between">
+              <button className="quick-chip" onClick={() => setRecipients([...recipients, { name: "", address: "", pct: 0 }])}>
+                + Add person</button>
+              <span className={pctSum === 100 ? "muted small" : "small"} style={pctSum === 100 ? undefined : { color: "var(--down)", fontWeight: 800 }}>
+                Splits {pctSum}%{pctSum !== 100 ? " · must be 100%" : ""}</span>
+            </div>
+            <p className="note-line"><Icon name="shield" />New address needs a 1+ XLM split to activate.</p>
+            <button className="cta-full" disabled={!formValid} onClick={createPool}>Save pool</button>
+          </div>
+        ) : (
+          <>
+            <div className="card">
+              <h3>How it works</h3>
+              <div className="kv"><span>One transaction</span><b>All or nothing</b></div>
+              <div className="kv"><span>New addresses</span><b>Activated in same tx</b></div>
+              <div className="kv"><span>Public record</span><b>Amounts visible</b></div>
+            </div>
+            <div className="desk-only desk-card">
+              <b className="desk-card-title">Your pools</b>
+              <div className="kv"><span>Pools</span><b>{pools.length}</b></div>
+              <div className="kv"><span>People</span><b>{pools.reduce((s, p) => s + p.recipients.length, 0)}</b></div>
+              <div className="kv"><span>Balance</span><b>{fmt(props.balance ?? 0)} XLM</b></div>
+            </div>
+          </>
+        )}
+      </div>
+
+      {done && (
+        <Sheet title="Payout complete" close={() => setDone(null)}>
+          <div className="share-card">
+            <span className="sc-small">SHIELDED PAYOUT</span>
+            <h4>{done.pool.name}</h4>
+            <div className="sc-amt">{done.hide ? "Team paid ✓" : `${fmt(done.pool.total)} XLM paid`}</div>
+            <p>{done.pool.recipients.length} people · one transaction{done.ledger ? ` · ledger ${done.ledger}` : ""}</p>
+            <p className="mono">{done.hash}</p>
+          </div>
+          <div className="toggle-row">
+            <span><b>Hide amount</b><p>On the share card only</p></span>
+            <Switch on={done.hide} label="Hide amount" toggle={() => setDone({ ...done, hide: !done.hide })} />
+          </div>
+          <a className="cta-full" href={EXPLORER_TX(done.hash)} target="_blank" rel="noreferrer">View transaction</a>
+          <button className="cta-soft" onClick={() => copyText(
+            done.hide
+              ? `Team paid with Shielded on Stellar. Proof: ${EXPLORER_TX(done.hash)}`
+              : `${fmt(done.pool.total)} XLM paid to ${done.pool.recipients.length} people in one transaction with Shielded on Stellar. Proof: ${EXPLORER_TX(done.hash)}`,
+            props.showToast, "Share text")}>Copy share text</button>
         </Sheet>
       )}
     </div>
   );
 }
 
-function Shield(props: { session: Session; activity: ActivityItem[]; showToast: (m: string) => void }) {
+function Swap(props: { active: boolean; balances: AssetBalance[]; showToast: (m: string) => void }) {
+  const [from, setFrom] = useState<"XLM" | "USDC">("XLM");
+  const [amount, setAmount] = useState("100");
+  const [quote, setQuote] = useState<{ receive: string; rate: string } | null>(null);
+  const [quoteState, setQuoteState] = useState<"idle" | "loading" | "none">("idle");
+  const [spun, setSpun] = useState(false);
+  const to = from === "XLM" ? "USDC" : "XLM";
+  const balOf = (code: string) => props.balances.find((b) => b.code === code)?.balance;
+
+  useEffect(() => {
+    if (!props.active) return;
+    setQuoteState("loading");
+    const t = window.setTimeout(async () => {
+      try {
+        const q = await quoteSwap(from, amount);
+        setQuote(q); setQuoteState(q ? "idle" : "none");
+      } catch { setQuote(null); setQuoteState("none"); }
+    }, 450);
+    return () => window.clearTimeout(t);
+  }, [from, amount, props.active]);
+
+  const badge = (code: string) => code === "XLM"
+    ? <span className="coin-badge" style={{ background: "#0f0f0f", color: "#fdda24" }}>*</span>
+    : <span className="coin-badge" style={{ background: "#2775ca" }}>$</span>;
+
+  return (
+    <div className={props.active ? "panel active" : "panel"} data-panel="swap">
+      <div className="sub-head"><div><h2>Swap</h2><p>Live testnet quote.</p></div></div>
+      <div className="d-wrap w-swap-main">
+        <div className="swap-spacer" style={{ height: 14 }} />
+        <div className="swap-box">
+          <label>You pay</label>
+          <div className="swap-line">
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <input className="swap-amt" value={amount} inputMode="decimal" aria-label="Amount to swap"
+                onChange={(e) => setAmount(e.target.value)} />
+              <div className="swap-usd">Balance {balOf(from) ? fmt(balOf(from)!) : "0.00"} {from}{from === "USDC" && !balOf("USDC") ? " · not held" : ""}</div>
+            </div>
+            <span className="token-chip">{badge(from)}{from}</span>
+          </div>
+        </div>
+        <div className="flip-wrap">
+          <button className={spun ? "flip spun" : "flip"} aria-label="Flip tokens"
+            onClick={() => { setFrom(to); setSpun(!spun); }}><Icon name="flip" size={17} /></button>
+        </div>
+        <div className="swap-box">
+          <label>You receive</label>
+          <div className="swap-line">
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div className="swap-amt">{quoteState === "loading" ? "…" : quote ? fmt(quote.receive, 4) : "—"}</div>
+              <div className="swap-usd">
+                {quoteState === "none" ? "No testnet path for this amount"
+                  : quote ? `Rate 1 ${from} = ${fmt(quote.rate, 4)} ${to}` : "Horizon path quote"}
+              </div>
+            </div>
+            <span className="token-chip">{badge(to)}{to}</span>
+          </div>
+        </div>
+        <p className="swap-note"><Icon name="shield" size={15} />Quote only · testnet liquidity, not a real price</p>
+        <button className="cta-full" disabled>Swap execution not live yet</button>
+      </div>
+      <div className="d-wrap w-swap-side">
+        <div className="earn">
+          <b>Private swap</b>
+          <p>Planned with Stellar Private Payments.</p>
+          <div className="apy">Next <span>not live yet</span></div>
+        </div>
+        <div className="desk-only desk-card">
+          <b className="desk-card-title">Quote</b>
+          <div className="kv"><span>Pair</span><b>{from} → {to}</b></div>
+          <div className="kv"><span>Rate</span><b>{quote ? `1 ${from} = ${fmt(quote.rate, 4)} ${to}` : "—"}</b></div>
+          <div className="kv"><span>Source</span><b>Horizon testnet</b></div>
+          <div className="kv"><span>Execution</span><b>Not live yet</b></div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Shield(props: { active: boolean; activity: ActivityItem[]; showToast: (m: string) => void }) {
   const [freshAddr, setFreshAddr] = useState(true);
   const [splitTiming, setSplitTiming] = useState(false);
   const [receipt, setReceipt] = useState<ActivityItem | null>(null);
-  const [hideReceiptAmount, setHideReceiptAmount] = useState(false);
+  const [hideAmt, setHideAmt] = useState(false);
 
   const checks = useMemo(() => {
     const sent = props.activity.filter((a) => !a.incoming);
-    const uniqueRecipients = new Set(sent.map((a) => a.to)).size;
+    const uniq = new Set(sent.map((a) => a.to)).size;
     return [
-      {
-        label: "You know classic payments are public",
-        ok: true,
-        note: "Amounts and addresses show on the explorer. We never hide that fact.",
-      },
-      {
-        label: "Payouts use exact splits in one transaction",
-        ok: sent.length > 0,
-        note: sent.length > 0 ? "Your team gets paid together, no partial payouts." : "Run a payout pool to tick this.",
-      },
-      {
-        label: "Recipients are spread across addresses",
-        ok: uniqueRecipients >= 2,
-        note: uniqueRecipients >= 2 ? `${uniqueRecipients} different recipient addresses seen.` : "Paying one address for everything links your activity.",
-      },
-      {
-        label: "Account history is visible to you",
-        ok: props.activity.length > 0,
-        note:
-          props.activity.length > 0
-            ? `${props.activity.length} recent payments loaded from Horizon. Review them before sharing receipts.`
-            : "No payments loaded yet. Activity appears here after your first payment.",
-      },
-      {
-        label: "Fresh address habit",
-        ok: freshAddr,
-        note: "Ask recipients for a fresh address for big payouts.",
-      },
-      {
-        label: "Split timing for large payouts",
-        ok: splitTiming,
-        note: "Breaking one big payout into parts makes amounts harder to guess.",
-      },
+      { label: "Classic payments are public", ok: true, note: "Amounts show on the explorer." },
+      { label: "Exact splits, one transaction", ok: sent.length > 0, note: sent.length ? "No partial payouts." : "Run a payout pool." },
+      { label: "Spread across addresses", ok: uniq >= 2, note: uniq >= 2 ? `${uniq} recipient addresses.` : "One address links activity." },
+      { label: "History visible to you", ok: props.activity.length > 0, note: props.activity.length ? `${props.activity.length} payments loaded.` : "No payments yet." },
+      { label: "Fresh address habit", ok: freshAddr, note: "Ask for fresh addresses." },
+      { label: "Split timing", ok: splitTiming, note: "Break up large payouts." },
     ];
   }, [props.activity, freshAddr, splitTiming]);
-
   const score = Math.round((checks.filter((c) => c.ok).length / checks.length) * 100);
+  const circ = 402;
 
   return (
-    <div className="page two-col">
-      <div className="col-stack">
-        <section className="card shield-card">
-          <h3>Privacy hygiene score</h3>
-          <div className="score-ring" style={{ ["--score" as any]: score }}>
-            <span>{score}</span>
+    <div className={props.active ? "panel active" : "panel"} data-panel="shield">
+      <div className="sub-head"><div><h2>Shield</h2><p>Hygiene today. Private pool next.</p></div></div>
+      <div className="d-wrap w-shield-main"><div className="card">
+        <div className="ring-wrap">
+          <div className="ring">
+            <svg width="148" height="148" viewBox="0 0 148 148">
+              <circle className="track" cx="74" cy="74" r="64" fill="none" strokeWidth="12" />
+              <circle className="prog" cx="74" cy="74" r="64" fill="none" strokeWidth="12"
+                strokeDasharray={circ} strokeDashoffset={circ - (circ * score) / 100} />
+            </svg>
+            <div className="ring-num"><b>{score}</b><span>HYGIENE SCORE</span></div>
           </div>
-          <p className="muted small center">
-            This score is about habits, not cryptography. It does not make a
-            classic Stellar payment private.
-          </p>
-          <ul className="check-list">
-            {checks.map((c) => (
-              <li key={c.label}>
-                <span className={c.ok ? "check ok" : "check"}>{c.ok ? "✓" : "○"}</span>
-                <div>
-                  <b>{c.label}</b>
-                  <span className="muted small block">{c.note}</span>
-                </div>
-              </li>
+        </div>
+        {checks.map((c) => (
+          <div className="check-row" key={c.label}>
+            <span className={c.ok ? "check-ic" : "check-ic off"}><Icon name="check" size={14} /></span>
+            <div><b>{c.label}</b><p>{c.note}</p></div>
+          </div>
+        ))}
+      </div></div>
+      <div className="d-wrap w-shield-side">
+        <div className="card">
+          <div className="toggle-row">
+            <span><b>Fresh addresses</b><p>For big payouts</p></span>
+            <Switch on={freshAddr} label="Fresh addresses" toggle={() => setFreshAddr(!freshAddr)} />
+          </div>
+          <div className="toggle-row">
+            <span><b>Split timing</b><p>Exit in smaller pieces</p></span>
+            <Switch on={splitTiming} label="Split timing" toggle={() => setSplitTiming(!splitTiming)} />
+          </div>
+        </div>
+        <div className="card roadmap">
+          <h3>Roadmap</h3>
+          <div className="kv"><span>Today</span><b>Pools · links · receipts</b></div>
+          <div className="kv"><span>Next</span><b>Private Payments pool</b></div>
+          <div className="kv"><span>Later</span><b>Confidential Tokens</b></div>
+          <p className="note-line"><Icon name="shield" />Nothing is called private until proven on chain.</p>
+        </div>
+        <div className="card roadmap">
+          <h3>Selective receipts</h3>
+          {props.activity.length === 0
+            ? <p className="muted small" style={{ marginTop: 6 }}>No activity yet.</p>
+            : props.activity.slice(0, 6).map((a) => (
+              <div className="act-row" key={a.id} style={{ padding: "11px 0" }}>
+                <span className="act-ic"><Icon name={a.incoming ? "receive" : "send"} size={17} /></span>
+                <span className="act-main"><b>{a.incoming ? "Received" : "Sent"} {fmt(a.amount ?? 0)} {a.asset}</b>
+                  <span>{new Date(a.createdAt).toLocaleDateString()}</span></span>
+                <button className="quick-chip" onClick={() => setReceipt(a)}>Receipt</button>
+              </div>
             ))}
-          </ul>
-          <label className="toggle-row">
-            <span>I ask for fresh recipient addresses</span>
-            <input type="checkbox" checked={freshAddr} onChange={(e) => setFreshAddr(e.target.checked)} />
-          </label>
-          <label className="toggle-row">
-            <span>I split timing on large payouts</span>
-            <input type="checkbox" checked={splitTiming} onChange={(e) => setSplitTiming(e.target.checked)} />
-          </label>
-        </section>
-
-        <section className="card">
-          <h3>Private pool: the honest roadmap</h3>
-          <p>
-            <b>Today:</b> payout pools, payment links and selective receipts on
-            Stellar testnet. Classic payments are public.
-          </p>
-          <p>
-            <b>Next:</b> <span className="chip">Not live yet</span> Stellar Private Payments, a privacy pool by Nethermind
-            in developer preview on testnet. Inside the pool, who paid whom and
-            how much stays hidden. Deposits and withdrawals stay public.
-          </p>
-          <p>
-            <b>Later:</b> <span className="chip">Not live yet</span> Confidential Tokens to hide amounts and balances, and
-            passkey smart accounts so there is no seed phrase to lose.
-          </p>
-          <p className="privacy-note">
-            We will not label a payment private until the private pool is wired
-            and proven with a real testnet transaction.
-          </p>
-        </section>
+        </div>
       </div>
 
-      <section className="card">
-        <h3>Selective receipts</h3>
-        <p className="muted">
-          Pick a payment and share a receipt card with only the person who
-          needs proof. You choose if the amount shows.
-        </p>
-        {props.activity.length === 0 ? (
-          <p className="muted">No activity yet. Send or receive test XLM first.</p>
-        ) : (
-          <ul className="simple-list">
-            {props.activity.slice(0, 8).map((a) => (
-              <li key={a.id}>
-                <div>
-                  <b>{a.incoming ? "Received" : "Sent"} {fmt(a.amount ?? 0)} {a.asset}</b>
-                  <span className="muted small block">{new Date(a.createdAt).toLocaleString()}</span>
-                </div>
-                <button className="btn btn-light btn-sm" onClick={() => setReceipt(a)}>Receipt</button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
       {receipt && (
-        <Sheet title="Selective receipt" close={() => setReceipt(null)}>
+        <Sheet title="Receipt" close={() => setReceipt(null)}>
           <div className="share-card">
-            <p className="share-eyebrow">Shielded receipt</p>
+            <span className="sc-small">SHIELDED RECEIPT</span>
             <h4>{receipt.incoming ? "Payment received" : "Payment sent"}</h4>
-            <div className="share-amount">
-              {hideReceiptAmount ? "Amount hidden" : `${fmt(receipt.amount ?? 0)} ${receipt.asset}`}
-            </div>
-            <p className="small">{new Date(receipt.createdAt).toLocaleString()}</p>
-            <p className="mono small">{receipt.txHash.slice(0, 16)}...</p>
+            <div className="sc-amt">{hideAmt ? "Amount hidden" : `${fmt(receipt.amount ?? 0)} ${receipt.asset}`}</div>
+            <p>{new Date(receipt.createdAt).toLocaleString()}</p>
+            <p className="mono">{receipt.txHash.slice(0, 16)}…</p>
           </div>
-          <label className="toggle-row">
-            <span>Hide amount on this receipt</span>
-            <input type="checkbox" checked={hideReceiptAmount} onChange={(e) => setHideReceiptAmount(e.target.checked)} />
-          </label>
-          <p className="muted small">
-            Note: the explorer link still shows the full public transaction.
-            Hiding the amount only changes this card.
-          </p>
-          <button
-            className="btn btn-yellow btn-block"
-            onClick={async () => {
-              const text = hideReceiptAmount
-                ? `Payment proof from Shielded on Stellar testnet: ${EXPLORER_TX(receipt.txHash)}`
-                : `${receipt.incoming ? "Received" : "Sent"} ${fmt(receipt.amount ?? 0)} ${receipt.asset} on Stellar testnet. Proof: ${EXPLORER_TX(receipt.txHash)}`;
-              try {
-                await navigator.clipboard.writeText(text);
-                props.showToast("Receipt text copied.");
-              } catch {
-                props.showToast("Copy failed.");
-              }
-            }}
-          >
-            Copy receipt text
-          </button>
+          <div className="toggle-row">
+            <span><b>Hide amount</b><p>Card only. Explorer stays public.</p></span>
+            <Switch on={hideAmt} label="Hide amount" toggle={() => setHideAmt(!hideAmt)} />
+          </div>
+          <button className="cta-full" onClick={() => copyText(
+            hideAmt
+              ? `Payment proof from Shielded on Stellar testnet: ${EXPLORER_TX(receipt.txHash)}`
+              : `${receipt.incoming ? "Received" : "Sent"} ${fmt(receipt.amount ?? 0)} ${receipt.asset} on Stellar testnet. Proof: ${EXPLORER_TX(receipt.txHash)}`,
+            props.showToast, "Receipt text")}>Copy receipt text</button>
         </Sheet>
       )}
     </div>

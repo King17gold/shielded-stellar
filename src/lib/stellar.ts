@@ -223,3 +223,48 @@ export async function connectFreighter(): Promise<string> {
   }
   return address as string;
 }
+
+export type AssetBalance = { code: string; issuer?: string; balance: string; native: boolean };
+
+/** All real balances on the account, native first. */
+export async function loadBalances(publicKey: string): Promise<AssetBalance[]> {
+  const account = await horizon.loadAccount(publicKey);
+  return account.balances
+    .map((b: any) => ({
+      code: b.asset_type === "native" ? "XLM" : b.asset_code,
+      issuer: b.asset_issuer as string | undefined,
+      balance: b.balance as string,
+      native: b.asset_type === "native",
+    }))
+    .sort((a, b) => Number(b.native) - Number(a.native));
+}
+
+/** Testnet USDC issuer (Circle test asset used by Stellar docs). */
+export const TESTNET_USDC_ISSUER =
+  "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
+
+/**
+ * Real testnet quote from Horizon strict-send path finding, XLM <-> USDC.
+ * Quote only: this app does not execute swaps yet.
+ */
+export async function quoteSwap(
+  from: "XLM" | "USDC",
+  amount: string
+): Promise<{ receive: string; rate: string } | null> {
+  const amt = Number(amount);
+  if (!(amt > 0)) return null;
+  const src =
+    from === "XLM"
+      ? "source_asset_type=native"
+      : `source_asset_type=credit_alphanum4&source_asset_code=USDC&source_asset_issuer=${TESTNET_USDC_ISSUER}`;
+  const dest = from === "XLM" ? `USDC:${TESTNET_USDC_ISSUER}` : "native";
+  const res = await fetch(
+    `${HORIZON_URL}/paths/strict-send?${src}&source_amount=${amt}&destination_assets=${encodeURIComponent(dest)}`
+  );
+  if (!res.ok) return null;
+  const data = await res.json();
+  const rec = data?._embedded?.records?.[0];
+  if (!rec) return null;
+  const receive = rec.destination_amount as string;
+  return { receive, rate: String(Number(receive) / amt) };
+}

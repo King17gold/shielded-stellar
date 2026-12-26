@@ -24,6 +24,12 @@ Shielded is a payout app for creators and teams, built for
   if Horizon has no record, the app shows nothing.
 - **Shield page.** A privacy hygiene score, selective receipt cards you can
   share with amount shown or hidden, and an honest roadmap (below).
+- **Swap quotes.** Live XLM/USDC quote from Horizon testnet path finding.
+  Quote only: swap execution is not live yet, and testnet liquidity is not a
+  real market price.
+- **Browse.** Quick links to Stellar, developer docs, the testnet explorer,
+  friendbot, Freighter and ecosystem pages. Lite/Pro toggle reveals the
+  Discover section on Home.
 - **Two ways in.** Connect a Freighter wallet (balance, activity, and
   transaction signing for Send and Payouts, with a testnet network check), or
   use the built in testnet demo account: a keypair created in your browser,
@@ -114,6 +120,7 @@ No environment variables or API keys are needed. Endpoints used:
 ## What is not live yet
 
 - Private pool transfers (Stellar Private Payments integration is the next step).
+- Swap execution. The Swap page shows a real Horizon testnet quote only.
 - Freighter signing is implemented but untested with a real wallet. The demo
   account path is the one proven on testnet.
 - Mainnet. This is a testnet build; do not send real funds to demo addresses.
