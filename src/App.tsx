@@ -43,10 +43,12 @@ const NAV: { id: Page; label: string; icon: IconName }[] = [
 ];
 
 /* embed = checked via curl headers: no X-Frame-Options / frame-ancestors
-   blocking this origin. Blocked sites get an honest fallback, never a
+   blocking this origin. Stellar Lab sends frame-ancestors 'none'
+   (re-checked 2026-12-27) and refused to connect in Chrome, so it is
+   opens-external. Blocked sites get an honest fallback, never a
    blank iframe. */
 const BROWSE: { group: string; name: string; sub: string; url: string; embed: boolean }[] = [
-  { group: "Testnet", name: "Stellar Lab", sub: "Build and sign testnet txs", url: "https://lab.stellar.org", embed: true },
+  { group: "Testnet", name: "Stellar Lab", sub: "Build and sign testnet txs", url: "https://lab.stellar.org", embed: false },
   { group: "Testnet", name: "Testnet explorer", sub: "stellar.expert", url: "https://stellar.expert/explorer/testnet", embed: true },
   { group: "Testnet", name: "Blend testnet", sub: "Lending on testnet", url: "https://testnet.blend.capital", embed: true },
   { group: "Testnet", name: "Horizon testnet", sub: "Network API", url: "https://horizon-testnet.stellar.org", embed: true },
@@ -681,8 +683,14 @@ function DiscoverSheet({ close }: { close: () => void }) {
   const [selfHit, setSelfHit] = useState(false);
   const [frameLoading, setFrameLoading] = useState(false);
 
-  function open(t: DappTarget) {
-    if (isSelfUrl(t.url)) { setSelfHit(true); setTarget(null); return; }
+  function open(raw: DappTarget) {
+    if (isSelfUrl(raw.url)) { setSelfHit(true); setTarget(null); return; }
+    /* Known blocked hosts (e.g. Stellar Lab) stay opens-external even
+       when pasted in the URL bar or saved in old recents. */
+    let host = "";
+    try { host = new URL(raw.url).hostname; } catch { /* keep as-is */ }
+    const blocked = BROWSE.some((b) => !b.embed && (() => { try { return new URL(b.url).hostname === host; } catch { return false; } })());
+    const t = blocked ? { ...raw, embed: false } : raw;
     setSelfHit(false);
     setTarget(t); setReloadKey(0); setFrameLoading(true);
     const next = [t, ...recents.filter((r) => r.url !== t.url)].slice(0, 6);

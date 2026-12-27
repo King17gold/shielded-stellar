@@ -35,14 +35,16 @@ claimed integration.
   real market price.
 - **Stablecoins.** Home shows XLM, USDC, EURC and PYUSD rows with real
   Horizon balances where a trustline exists, otherwise "Not held".
-- **dApp browser.** Browse opens Stellar projects inside the app: Stellar
-  Lab, testnet explorer, Blend testnet and Horizon, plus Blend, Curve and
+- **dApp browser.** Browse opens Stellar projects inside the app: testnet
+  explorer, Blend testnet and Horizon, plus Blend, Curve and
   Sushi (DeFi), bridges, oracles and docs. Paste any https link to open it
   in-app, with recent dApps saved in your browser. Sites run in a sandboxed
   iframe: no wallet or keys are injected and nothing auto-connects, and the
   domain is shown before you interact. Sites that block embedding (checked
-  via their frame headers, e.g. GitHub, Axelar, Circle, Chainlink) show an
-  honest fallback with an Open external button instead of a blank page.
+  via their frame headers, e.g. Stellar Lab, which sends
+  `frame-ancestors 'none'`, GitHub, Axelar, Circle, Chainlink) are labelled
+  "opens external" and show an honest fallback with an Open external button
+  instead of a blank page.
   Lite/Pro toggle reveals the Discover section on Home.
 - **Two ways in.** Connect a Varial wallet (formerly Freighter) (balance, activity, and
   transaction signing for Send and Payouts, with a testnet network check), or
