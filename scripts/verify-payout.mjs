@@ -1,5 +1,5 @@
 // Script-level verification of the app's exact flow (src/lib/stellar.ts):
-// friendbot fund a fresh demo account, then run an atomic 2-recipient
+// friendbot fund a fresh testnet account, then run an atomic 2-recipient
 // payout split submitted via Soroban RPC with getTransaction polling.
 // Testnet only. Secret keys are never printed or saved.
 import { Asset, BASE_FEE, Horizon, Keypair, Memo, Networks, Operation, TransactionBuilder, rpc } from "@stellar/stellar-sdk";

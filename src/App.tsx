@@ -4,7 +4,7 @@ import {
   EXPLORER_ACCOUNT,
   EXPLORER_TX,
   connectFreighter,
-  createDemoKeypair,
+  createTestnetKeypair,
   fundWithFriendbot,
   isValidAddress,
   loadActivity,
@@ -22,7 +22,7 @@ import {
    mockup; Stellar yellow/black branding. Classic payments are public. */
 
 type Page = "home" | "getpaid" | "payouts" | "swap" | "shield";
-type Session = { publicKey: string; secret?: string; kind: "demo" | "freighter" };
+type Session = { publicKey: string; secret?: string; kind: "testnet" | "freighter" };
 type Recipient = { name: string; address: string; pct: number };
 type Pool = { id: string; name: string; total: string; recipients: Recipient[]; lastTx?: string };
 type Invoice = { id: string; title: string; amount: string; memo: string; createdAt: string };
@@ -77,6 +77,13 @@ function load<T>(key: string, fallback: T): T {
   } catch { return fallback; }
 }
 function save(key: string, value: unknown) { localStorage.setItem(key, JSON.stringify(value)); }
+/* Older saved sessions used a different kind label; anything that is not a
+   wallet session is the built-in testnet account, so keep it working. */
+function loadSession(): Session | null {
+  const s = load<Session | null>(LS_SESSION, null);
+  if (!s?.publicKey) return null;
+  return s.kind === "freighter" ? s : { ...s, kind: "testnet" };
+}
 function fmt(n: string | number, dp = 2): string {
   const v = Number(n);
   if (!isFinite(v)) return "0.00";
@@ -180,7 +187,7 @@ function Switch({ on, toggle, label }: { on: boolean; toggle: () => void; label:
 export default function App() {
   const [view, setView] = useState<"landing" | "signin" | "app">("landing");
   const [page, setPage] = useState<Page>("home");
-  const [session, setSession] = useState<Session | null>(() => load<Session | null>(LS_SESSION, null));
+  const [session, setSession] = useState<Session | null>(() => loadSession());
   const [balances, setBalances] = useState<AssetBalance[]>([]);
   const [activity, setActivity] = useState<ActivityItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -272,7 +279,7 @@ export default function App() {
                 <button className={pro ? "on" : ""} onClick={() => setPro(true)}>Pro</button>
               </div>
               <button className="side-profile" onClick={() => setSheet("profile")}>
-                <span className="avatar">{session.kind === "demo" ? "D" : "F"}</span>
+                <span className="avatar">{session.kind === "testnet" ? "T" : "F"}</span>
                 <span className="who"><b>{shortAddr(session.publicKey)}</b><span>Profile &amp; settings</span></span>
                 <span className="side-profile-ic"><Icon name="settings" size={18} /></span>
               </button>
@@ -284,7 +291,7 @@ export default function App() {
                   <Icon name="globe" size={17} />dApp Browser
                 </button>
                 <button className="avatar" onClick={() => setSheet("profile")} aria-label="Profile and settings">
-                  {session.kind === "demo" ? "D" : "F"}
+                  {session.kind === "testnet" ? "T" : "F"}
                 </button>
                 <div className="who"><b>{shortAddr(session.publicKey)}</b><span>Testnet account</span></div>
                 <div className="mode-toggle">
@@ -346,6 +353,93 @@ function hygieneScore(activity: ActivityItem[]): number {
   return Math.round((ok / 6) * 100);
 }
 
+/* Landing hero sparkle: our own lightweight canvas starfield, denser
+   along a diagonal Milky Way band on the right. Landing only — it
+   unmounts with Landing, so app pages never carry it. Guards: capped
+   particle count, DPR cap, ~30fps, pauses when tab hidden, static
+   frame for prefers-reduced-motion, pointer-events none. */
+function HeroSparkles() {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let raf = 0, last = 0, w = 0, h = 0;
+    type Star = { x: number; y: number; r: number; phase: number; speed: number; drift: number; gold: boolean; cross: boolean };
+    let stars: Star[] = [];
+    const seed = () => {
+      const count = Math.min(110, Math.max(45, Math.round((w * h) / 9000)));
+      stars = Array.from({ length: count }, () => {
+        const inBand = Math.random() < 0.62;
+        // Band runs diagonally down the right side; gaussian-ish offset.
+        const t = Math.random();
+        const off = (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
+        const x = inBand ? w * (0.98 - 0.55 * t) + off * w * 0.16 : Math.random() * w;
+        const y = inBand ? h * (-0.05 + 1.05 * t) + off * h * 0.1 : Math.random() * h;
+        return {
+          x, y, r: 0.6 + Math.random() * 1.5, phase: Math.random() * Math.PI * 2,
+          speed: 0.6 + Math.random() * 1.4, drift: 1.5 + Math.random() * 3.5,
+          gold: Math.random() < 0.35, cross: Math.random() < 0.09,
+        };
+      });
+    };
+    const draw = (now: number) => {
+      ctx.clearRect(0, 0, w, h);
+      // Soft Milky Way glow along the band.
+      const g = ctx.createLinearGradient(w * 0.45, h, w, 0);
+      g.addColorStop(0, "rgba(253,218,36,0)");
+      g.addColorStop(0.55, "rgba(255,244,190,0.10)");
+      g.addColorStop(1, "rgba(255,255,255,0.05)");
+      ctx.fillStyle = g;
+      ctx.save();
+      ctx.translate(w * 0.78, h * 0.45); ctx.rotate(-0.9);
+      ctx.beginPath(); ctx.ellipse(0, 0, w * 0.16, h * 0.85, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      for (const s of stars) {
+        const tw = reduced ? 0.75 : 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(s.phase + now * 0.001 * s.speed));
+        const y = reduced ? s.y : (s.y + now * 0.001 * s.drift) % (h + 4);
+        ctx.globalAlpha = tw;
+        ctx.fillStyle = s.gold ? "#fdda24" : "#ffffff";
+        ctx.beginPath(); ctx.arc(s.x, y, s.r, 0, Math.PI * 2); ctx.fill();
+        if (s.cross) {
+          const L = s.r * 5 * tw;
+          ctx.strokeStyle = s.gold ? "#fdda24" : "#ffffff";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(s.x - L, y); ctx.lineTo(s.x + L, y);
+          ctx.moveTo(s.x, y - L); ctx.lineTo(s.x, y + L);
+          ctx.stroke();
+        }
+      }
+      ctx.globalAlpha = 1;
+    };
+    const resize = () => {
+      const rect = canvas.getBoundingClientRect();
+      const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+      w = rect.width; h = rect.height;
+      canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      seed(); draw(0);
+    };
+    const loop = (now: number) => {
+      raf = requestAnimationFrame(loop);
+      if (now - last < 33) return; // ~30fps is plenty for twinkle
+      last = now; draw(now);
+    };
+    const onVis = () => {
+      cancelAnimationFrame(raf);
+      if (!document.hidden && !reduced) raf = requestAnimationFrame(loop);
+    };
+    resize();
+    const ro = new ResizeObserver(resize);
+    ro.observe(canvas);
+    if (!reduced) { raf = requestAnimationFrame(loop); document.addEventListener("visibilitychange", onVis); }
+    return () => { cancelAnimationFrame(raf); ro.disconnect(); document.removeEventListener("visibilitychange", onVis); };
+  }, []);
+  return <canvas ref={ref} className="hero-sparkles" aria-hidden="true" />;
+}
+
 function Landing({ openApp }: { openApp: () => void }) {
   const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth" });
   return (
@@ -361,13 +455,14 @@ function Landing({ openApp }: { openApp: () => void }) {
           <button className="open-mini" onClick={openApp}>Open App</button>
         </div>
         <div className="hero">
+          <HeroSparkles />
           <span className="hero-tag"><Icon name="lock" size={13} /> Stellar testnet</span>
           <h1>Pay your team.<br /><em>One transaction.</em></h1>
           <p>Exact splits for every clipper, editor and mod. No half-paid team.</p>
           <div className="hero-row">
             <div>
               <button className="cta-white" onClick={openApp}>Open App <Icon name="arrow" size={17} /></button>
-              <div className="hero-note">Demo account · 10,000 test XLM</div>
+              <div className="hero-note">Testnet account · 10,000 test XLM</div>
             </div>
             <Figure />
           </div>
@@ -391,7 +486,7 @@ function Landing({ openApp }: { openApp: () => void }) {
             ))}
           </div>
           <div className="steps" id="how">
-            <div className="step"><span className="step-n">1</span><div><b>Open the app</b><p>Demo account or Varial.</p></div></div>
+            <div className="step"><span className="step-n">1</span><div><b>Open the app</b><p>Testnet account or Varial.</p></div></div>
             <div className="step"><span className="step-n">2</span><div><b>Set your splits</b><p>Names, addresses, percents.</p></div></div>
             <div className="step"><span className="step-n">3</span><div><b>Run payout</b><p>Everyone paid at once. <a href={EXPLORER_TX(PROVEN_TX)} target="_blank" rel="noreferrer">Proof tx</a></p></div></div>
           </div>
@@ -408,16 +503,16 @@ function SignIn({ onEnter, onBack, showToast }: {
 }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  async function demo() {
-    setBusy("demo"); setError("");
+  async function testnetAccount() {
+    setBusy("testnet"); setError("");
     try {
-      const existing = load<Session | null>(LS_SESSION, null);
+      const existing = loadSession();
       if (existing?.secret) { onEnter(existing); return; }
-      const kp = createDemoKeypair();
+      const kp = createTestnetKeypair();
       showToast("Creating testnet account");
       await fundWithFriendbot(kp.publicKey);
-      onEnter({ publicKey: kp.publicKey, secret: kp.secret, kind: "demo" });
-    } catch (e: any) { setError(e?.message ?? "Could not create the demo account."); }
+      onEnter({ publicKey: kp.publicKey, secret: kp.secret, kind: "testnet" });
+    } catch (e: any) { setError(e?.message ?? "Could not create the testnet account."); }
     finally { setBusy(""); }
   }
   async function freighter() {
@@ -436,15 +531,15 @@ function SignIn({ onEnter, onBack, showToast }: {
         <Figure />
         <h1>Your money.<br />Nobody else's business.</h1>
         <p className="sub">Stellar testnet. Test XLM only.</p>
-        <button className="passkey-btn" onClick={demo} disabled={!!busy}>
-          {busy === "demo" ? <><span className="spinner" />Setting up…</> : "Use testnet demo account"}
+        <button className="passkey-btn" onClick={testnetAccount} disabled={!!busy}>
+          {busy === "testnet" ? <><span className="spinner" />Setting up…</> : "Use testnet account"}
         </button>
         <button className="ghost-btn" onClick={freighter} disabled={!!busy}>
           {busy === "freighter" ? "Connecting…" : "Connect Varial"}
         </button>
         {error && <p className="error-box">{error}</p>}
         <p className="signin-note"><Icon name="shield" size={15} />
-          Demo secret stays in this browser. Varial: set network to Testnet. Signing implemented, untested with a real wallet.</p>
+          Testnet secret stays in this browser. Varial: set network to Testnet. Signing implemented, untested with a real wallet.</p>
       </div>
     </div>
   );
@@ -788,10 +883,10 @@ function ProfileSheet({ session, close, signOut, showToast }: {
   session: Session; close: () => void; signOut: () => void; showToast: (m: string) => void;
 }) {
   return (
-    <Sheet title="Profile" sub={session.kind === "demo" ? "Demo account · testnet" : "Varial · testnet"} close={close}>
+    <Sheet title="Profile" sub={session.kind === "testnet" ? "Testnet account" : "Varial · testnet"} close={close}>
       <p className="addr-box mono">{session.publicKey}</p>
       <p className="note-line"><Icon name="shield" />
-        {session.kind === "demo"
+        {session.kind === "testnet"
           ? "Secret stays in this browser. Never send real funds here."
           : "Signing out only disconnects this app."}
       </p>
@@ -799,7 +894,7 @@ function ProfileSheet({ session, close, signOut, showToast }: {
         <button className="btn-grad" onClick={() => copyText(session.publicKey, showToast, "Address")}>Copy address</button>
         <a className="btn-soft" href={EXPLORER_ACCOUNT(session.publicKey)} target="_blank" rel="noreferrer">Explorer</a>
       </div>
-      <button className="cta-soft" onClick={signOut}>{session.kind === "demo" ? "Sign out and reset" : "Disconnect"}</button>
+      <button className="cta-soft" onClick={signOut}>{session.kind === "testnet" ? "Sign out and reset" : "Disconnect"}</button>
     </Sheet>
   );
 }

@@ -43,7 +43,7 @@ export function shortAddr(addr: string): string {
   return `${addr.slice(0, 6)}...${addr.slice(-6)}`;
 }
 
-export function createDemoKeypair(): { publicKey: string; secret: string } {
+export function createTestnetKeypair(): { publicKey: string; secret: string } {
   const kp = Keypair.random();
   return { publicKey: kp.publicKey(), secret: kp.secret() };
 }
@@ -104,7 +104,7 @@ export async function submitPayments(opts: {
   onStatus?: (status: string) => void;
 }): Promise<{ hash: string; ledger?: number }> {
   if (!opts.secret && !opts.freighterAddress) {
-    throw new Error("No signing account. Use the demo account or connect Varial.");
+    throw new Error("No signing account. Use the testnet account or connect Varial.");
   }
   const keypair = opts.secret ? Keypair.fromSecret(opts.secret) : null;
   const source = keypair ? keypair.publicKey() : (opts.freighterAddress as string);
@@ -208,7 +208,7 @@ export async function connectFreighter(): Promise<string> {
   const isConn = connected?.isConnected ?? connected === true;
   if (!isConn) {
     throw new Error(
-      "Varial wallet not found in this browser. Install Varial, or use the testnet demo account below."
+      "Varial wallet not found in this browser. Install Varial, or use the testnet account below."
     );
   }
   const access = await freighter.requestAccess();

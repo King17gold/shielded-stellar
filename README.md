@@ -12,7 +12,7 @@ Confidential payouts are next, via Confidential Tokens and Stellar Private
 Payments. Agent-ready payouts (x402) are roadmap positioning only, not a
 claimed integration.
 
-**Live demo:** https://shielded-stellar.vercel.app
+**Live app:** https://shielded-stellar.vercel.app
 **Repository:** https://github.com/King17gold/shielded-stellar
 
 ## What works right now
@@ -48,9 +48,9 @@ claimed integration.
   Lite/Pro toggle reveals the Discover section on Home.
 - **Two ways in.** Connect a Varial wallet (formerly Freighter) (balance, activity, and
   transaction signing for Send and Payouts, with a testnet network check), or
-  use the built in testnet demo account: a keypair created in your browser,
+  use the built-in testnet account: a keypair created in your browser,
   funded with 10,000 test XLM by friendbot, secret stored only in your
-  browser's localStorage. The demo account path is the proven one (see
+  browser's localStorage. The testnet account path is the proven one (see
   transaction hashes below). Varial signing is implemented but has not yet
   been tested with a real wallet, so test it on testnet first.
 
@@ -96,7 +96,7 @@ npm run dev
 ```
 
 Then open the printed local URL, tap **Open App**, and choose
-**Use testnet demo account**. You get 10,000 test XLM from friendbot.
+**Use testnet account**. You get 10,000 test XLM from friendbot.
 Create a payout pool with any Stellar testnet addresses (fund extra test
 accounts at https://friendbot.stellar.org?addr=YOUR_ADDRESS), run it, and
 open the explorer link to verify.
@@ -130,16 +130,16 @@ No environment variables or API keys are needed. Endpoints used:
 - **`@stellar/freighter-api`** for wallet connect and transaction signing
   (implemented with a testnet passphrase check; not yet tested with a real
   wallet).
-- **Local storage only** for pools, invoices and the demo account. No backend,
+- **Local storage only** for pools, invoices and the testnet account. No backend,
   no custody, no server ever sees a secret key.
 
 ## What is not live yet
 
 - Private pool transfers (Stellar Private Payments integration is the next step).
 - Swap execution. The Swap page shows a real Horizon testnet quote only.
-- Varial signing is implemented but untested with a real wallet. The demo
-  account path is the one proven on testnet.
-- Mainnet. This is a testnet build; do not send real funds to demo addresses.
+- Varial signing is implemented but untested with a real wallet. The testnet account
+  path is the one proven on testnet.
+- Mainnet. This is a testnet build; do not send real funds to testnet addresses.
 - Passkey sign in and handle names.
 
 ## Design note
